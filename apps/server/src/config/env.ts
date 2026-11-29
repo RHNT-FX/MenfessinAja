@@ -2,9 +2,13 @@ import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// Load .env from root or local
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
+// Load .env safely without throwing on missing import.meta
+try {
+  if (typeof import.meta !== 'undefined' && import.meta.url) {
+    const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
+  }
+} catch {}
 dotenv.config();
 
 const getEnv = (key: string, ...fallbacks: (string | undefined)[]): string | undefined => {
