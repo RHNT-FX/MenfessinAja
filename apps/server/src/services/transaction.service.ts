@@ -113,7 +113,7 @@ export class TransactionService {
       return {
         success: true,
         orderId,
-        transactionStatus: (transactionStatus as any) || 'settlement',
+        status: ((['pending', 'settlement', 'expire', 'cancel', 'refund'] as TransactionStatus[]).includes(transactionStatus as any) ? (transactionStatus as TransactionStatus) : 'settlement'),
         isBoosted: false,
         message: `Notifikasi order_id [${orderId}] diterima (probe/simulasi)`
       };

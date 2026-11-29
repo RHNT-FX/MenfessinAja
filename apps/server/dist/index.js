@@ -35461,7 +35461,7 @@ var TransactionService = class {
       return {
         success: true,
         orderId,
-        transactionStatus: transactionStatus || "settlement",
+        status: ["pending", "settlement", "expire", "cancel", "refund"].includes(transactionStatus) ? transactionStatus : "settlement",
         isBoosted: false,
         message: `Notifikasi order_id [${orderId}] diterima (probe/simulasi)`
       };
