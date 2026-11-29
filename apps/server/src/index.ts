@@ -65,15 +65,5 @@ if (isDirectRun) {
   });
 }
 
-const nodeHandler = nodeHandle(app);
-
-// Universal handler untuk Vercel Serverless Function & Edge Runtime
-export default function handler(req: any, res?: any) {
-  if (res && typeof res.setHeader === 'function') {
-    return nodeHandler(req, res);
-  }
-  return app.fetch(req, res);
-}
-
-handler.fetch = app.fetch.bind(app);
 export { app };
+export default app;
