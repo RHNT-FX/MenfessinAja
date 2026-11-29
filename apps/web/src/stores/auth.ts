@@ -23,49 +23,29 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = null;
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    // Bersihkan seluruh cache voting / komentar mock yang tersimpan di browser
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith('menfessinaja_') || k.startsWith('vote_'))) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach(k => localStorage.removeItem(k));
   }
 
   async function login(email: string, password: string, turnstile_token: string) {
     isLoading.value = true;
     try {
-      try {
-        const response = await apiFetch('/api/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ email, password, turnstile_token })
-        });
-        setAuth(response.data.user, response.data.token);
-        return response.data.user;
-      } catch (err: any) {
-        // Jika penolakan dari server (misal password salah, status banned, format salah), lempar langsung ke UI
-        if (err instanceof Error && !err.message.toLowerCase().includes('failed to fetch') && !err.message.toLowerCase().includes('networkerror')) {
-          throw err;
-        }
-        // Fallback demo account offline/resilient login
-        const normalized = email.toLowerCase().trim();
-        if (normalized === 'student@menfessinaja.ac.id' && password === 'password123') {
-          const demoUser: User = {
-            id: '00000000-0000-0000-0000-000000000002',
-            email: 'student@menfessinaja.ac.id',
-            role: 'member',
-            status: 'active',
-            created_at: new Date().toISOString()
-          };
-          setAuth(demoUser, 'demo-token-member-offline-fallback');
-          return demoUser;
-        }
-        if (normalized === 'admin@menfessinaja.ac.id' && password === 'password123') {
-          const demoAdmin: User = {
-            id: '00000000-0000-0000-0000-000000000001',
-            email: 'admin@menfessinaja.ac.id',
-            role: 'admin',
-            status: 'active',
-            created_at: new Date().toISOString()
-          };
-          setAuth(demoAdmin, 'demo-token-admin-offline-fallback');
-          return demoAdmin;
-        }
-        throw err;
+      const response = await apiFetch('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, turnstile_token })
+      });
+      if (!response?.data?.user || !response?.data?.token) {
+        throw new Error(response?.error || response?.message || 'Email atau kata sandi tidak valid');
       }
+      setAuth(response.data.user, response.data.token);
+      return response.data.user;
     } finally {
       isLoading.value = false;
     }
@@ -74,29 +54,15 @@ export const useAuthStore = defineStore('auth', () => {
   async function register(email: string, password: string, turnstile_token: string) {
     isLoading.value = true;
     try {
-      try {
-        const response = await apiFetch('/api/auth/register', {
-          method: 'POST',
-          body: JSON.stringify({ email, password, turnstile_token })
-        });
-        setAuth(response.data.user, response.data.token);
-        return response.data.user;
-      } catch (err: any) {
-        // Jika server secara eksplisit menolak registrasi (email sudah terdaftar, invalid password, dll), lempar ke UI
-        if (err instanceof Error && !err.message.toLowerCase().includes('failed to fetch') && !err.message.toLowerCase().includes('networkerror')) {
-          throw err;
-        }
-        // Fallback register hanya jika offline
-        const newUser: User = {
-          id: 'user-' + Date.now(),
-          email: email.toLowerCase().trim(),
-          role: 'member',
-          status: 'active',
-          created_at: new Date().toISOString()
-        };
-        setAuth(newUser, 'demo-token-' + Date.now());
-        return newUser;
+      const response = await apiFetch('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, turnstile_token })
+      });
+      if (!response?.data?.user || !response?.data?.token) {
+        throw new Error(response?.error || response?.message || 'Registrasi gagal, coba gunakan email lain');
       }
+      setAuth(response.data.user, response.data.token);
+      return response.data.user;
     } finally {
       isLoading.value = false;
     }

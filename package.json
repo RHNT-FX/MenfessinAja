@@ -14,7 +14,7 @@
     "dev:web": "npm run dev --workspace=@menfessin-aja/web",
     "build": "npm run build --workspaces --if-present",
     "build:shared": "npm run build --workspace=@menfessin-aja/shared",
-    "build:server": "npm run build --workspace=@menfessin-aja/server",
+    "build:server": "npm run build --workspace=@menfessin-aja/server && cp apps/server/dist/index.js api/index.js",
     "build:web": "npm run build --workspace=@menfessin-aja/web",
     "test": "npm run test --workspaces --if-present"
   },

@@ -44,9 +44,9 @@ export class UserRepository {
 
       if (error) {
         console.error('[UserRepository] Error querying Supabase:', error);
-      } else if (data) {
-        return data as UserEntity;
+        throw new Error(`Database error: ${error.message}`);
       }
+      return (data as UserEntity) || null;
     }
 
     return mockUsers.get(normalizedEmail) || null;
@@ -62,9 +62,9 @@ export class UserRepository {
 
       if (error) {
         console.error('[UserRepository] Error querying Supabase by ID:', error);
-      } else if (data) {
-        return data as UserEntity;
+        throw new Error(`Database error: ${error.message}`);
       }
+      return (data as UserEntity) || null;
     }
 
     for (const user of mockUsers.values()) {
