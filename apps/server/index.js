@@ -1,3 +1,4 @@
-import app from './dist/index.js';
+import handler, { app } from './dist/index.js';
+
 export { app };
-export default app;
+export default handler;

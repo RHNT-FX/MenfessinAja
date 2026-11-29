@@ -11,7 +11,8 @@ export const transactionsRouter = new Hono();
 // 1. Checkout & Minta Token Snap QRIS (Wajib Login)
 transactionsRouter.post('/checkout', requireAuth, TransactionController.checkout);
 
-// 2. Webhook Callback Publik dari Midtrans (Publik - Diverifikasi dengan SHA512 Signature Key)
+// 2. Webhook Callback Publik dari Midtrans (Mendukung POST notifikasi & GET/POST probe check untuk verifikasi URL dashboard Midtrans)
+transactionsRouter.get('/webhook', TransactionController.webhookProbe);
 transactionsRouter.post('/webhook', TransactionController.webhook);
 
 // 3. Polling Status Pembayaran Transaksi (Wajib Login)

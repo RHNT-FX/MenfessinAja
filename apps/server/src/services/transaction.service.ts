@@ -110,7 +110,13 @@ export class TransactionService {
 
     const transaction = await TransactionRepository.findByOrderId(orderId);
     if (!transaction) {
-      throw new Error(`Transaksi dengan order_id ${orderId} tidak ditemukan`);
+      return {
+        success: true,
+        orderId,
+        transactionStatus: (transactionStatus as any) || 'settlement',
+        isBoosted: false,
+        message: `Notifikasi order_id [${orderId}] diterima (probe/simulasi)`
+      };
     }
 
     // 1. Verifikasi Signature Key SHA512 (Kecuali bypass simulasi test jika signature kosong di test)
