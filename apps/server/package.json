@@ -2,8 +2,7 @@
   "name": "@menfessin-aja/server",
   "version": "1.0.0",
   "private": true,
-  "type": "module",
-  "main": "dist/index.js",
+  "main": "dist/index.cjs",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "prebuild": "npm run build --workspace=@menfessin-aja/shared",
