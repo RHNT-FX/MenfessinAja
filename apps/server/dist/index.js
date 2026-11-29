@@ -13645,7 +13645,7 @@ function errorHandler2(err, c) {
   }, 500);
 }
 
-// ../../packages/shared/src/schemas/index.ts
+// ../../packages/shared/dist/index.mjs
 var RegisterSchema = external_exports.object({
   email: external_exports.string().email("Format email tidak valid"),
   password: external_exports.string().min(6, "Password minimal 6 karakter"),
