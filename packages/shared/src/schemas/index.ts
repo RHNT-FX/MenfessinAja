@@ -63,5 +63,18 @@ export const ModeratePostSchema = z.object({
 
 export const BanUserSchema = z.object({
   user_id: z.string().uuid('ID User tidak valid'),
-  alasan: z.string().min(5, 'Alasan pemblokiran minimal 5 karakter')
+  alasan: z.string().min(3, 'Alasan pemblokiran minimal 3 karakter').optional()
+});
+
+export const FlagUserSchema = z.object({
+  user_id: z.string().uuid('ID User tidak valid'),
+  alasan: z.string().optional()
+});
+
+export const UnbanUserSchema = z.object({
+  user_id: z.string().uuid('ID User tidak valid')
+});
+
+export const DeletePostSchema = z.object({
+  alasan: z.string().optional()
 });

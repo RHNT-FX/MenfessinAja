@@ -187,13 +187,37 @@ declare const ModeratePostSchema: z.ZodObject<{
 }>;
 declare const BanUserSchema: z.ZodObject<{
     user_id: z.ZodString;
-    alasan: z.ZodString;
+    alasan: z.ZodOptional<z.ZodString>;
 }, "strip", z.ZodTypeAny, {
-    alasan: string;
+    user_id: string;
+    alasan?: string | undefined;
+}, {
+    user_id: string;
+    alasan?: string | undefined;
+}>;
+declare const FlagUserSchema: z.ZodObject<{
+    user_id: z.ZodString;
+    alasan: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    user_id: string;
+    alasan?: string | undefined;
+}, {
+    user_id: string;
+    alasan?: string | undefined;
+}>;
+declare const UnbanUserSchema: z.ZodObject<{
+    user_id: z.ZodString;
+}, "strip", z.ZodTypeAny, {
     user_id: string;
 }, {
-    alasan: string;
     user_id: string;
 }>;
+declare const DeletePostSchema: z.ZodObject<{
+    alasan: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    alasan?: string | undefined;
+}, {
+    alasan?: string | undefined;
+}>;
 
-export { type ApiResponse, BanUserSchema, CheckoutTransactionSchema, type Comment, CreateCommentSchema, CreateLostFoundSchema, CreateMarketplaceSchema, CreateMenfessSchema, type LoginInput, LoginSchema, ModeratePostSchema, type ModerationLog, type PaginatedResponse, type Post, type PostCategory, type PostExtraMeta, type PostStatus, type RegisterInput, RegisterSchema, type Transaction, type TransactionStatus, type User, type UserRole, type UserStatus };
+export { type ApiResponse, BanUserSchema, CheckoutTransactionSchema, type Comment, CreateCommentSchema, CreateLostFoundSchema, CreateMarketplaceSchema, CreateMenfessSchema, DeletePostSchema, FlagUserSchema, type LoginInput, LoginSchema, ModeratePostSchema, type ModerationLog, type PaginatedResponse, type Post, type PostCategory, type PostExtraMeta, type PostStatus, type RegisterInput, RegisterSchema, type Transaction, type TransactionStatus, UnbanUserSchema, type User, type UserRole, type UserStatus };

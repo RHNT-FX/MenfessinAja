@@ -38,8 +38,8 @@ mockPosts.set(initialPinnedPost.id, initialPinnedPost);
 // mockComments dibiarkan array kosong []
 
 export interface FindPostsOptions {
-  kategori?: PostCategory;
-  status?: PostStatus;
+  kategori?: PostCategory | 'all';
+  status?: PostStatus | 'all';
   page?: number;
   limit?: number;
   search?: string;
@@ -49,6 +49,8 @@ export interface FindPostsOptions {
 export interface PostWithMeta extends Post {
   comments_count: number;
   user_vote?: 'up' | 'down' | null;
+  author_email?: string;
+  author_status?: string;
 }
 
 export class PostRepository {
@@ -99,7 +101,7 @@ export class PostRepository {
   static async findAll(options: FindPostsOptions = {}): Promise<{ posts: PostWithMeta[]; total: number }> {
     const {
       kategori,
-      status = 'approved',
+      status,
       page = 1,
       limit = 20,
       search = '',
@@ -109,13 +111,15 @@ export class PostRepository {
     if (isSupabaseConfigured) {
       let query = supabase
         .from('posts')
-        .select('*, comments(count)', { count: 'exact' });
+        .select('*, comments(count), users(email, status)', { count: 'exact' });
 
-      if (kategori) {
+      if (kategori && kategori !== 'all') {
         query = query.eq('kategori', kategori);
       }
-      if (status) {
+      if (status && status !== 'all') {
         query = query.eq('status', status);
+      } else if (!status) {
+        query = query.eq('status', 'approved');
       }
 
       query = query
@@ -133,6 +137,8 @@ export class PostRepository {
       if (!error && data) {
         const posts: PostWithMeta[] = data.map((item: any) => ({
           ...item,
+          author_email: item.users?.email,
+          author_status: item.users?.status,
           comments_count: item.comments?.[0]?.count || 0,
           user_vote: userId ? mockUserVotes.get(`${item.id}_${userId}`) || null : null,
         }));
@@ -144,13 +150,15 @@ export class PostRepository {
     let allPosts = Array.from(mockPosts.values());
 
     // Filter kategori
-    if (kategori) {
+    if (kategori && kategori !== 'all') {
       allPosts = allPosts.filter((p) => p.kategori === kategori);
     }
 
     // Filter status
-    if (status) {
+    if (status && status !== 'all') {
       allPosts = allPosts.filter((p) => p.status === status);
+    } else if (!status) {
+      allPosts = allPosts.filter((p) => p.status === 'approved');
     }
 
     // Filter search keyword
@@ -175,12 +183,39 @@ export class PostRepository {
       const userVote = userId ? mockUserVotes.get(`${p.id}_${userId}`) || null : null;
       return {
         ...p,
+        author_email: 'student@menfessinaja.ac.id',
+        author_status: 'active',
         comments_count: commentsCount,
         user_vote: userVote,
       };
     });
 
     return { posts: postsWithMeta, total };
+  }
+
+  /**
+   * Menghapus postingan permanen beserta komentarnya
+   */
+  static async delete(postId: string): Promise<boolean> {
+    if (isSupabaseConfigured) {
+      await supabase.from('comments').delete().eq('post_id', postId);
+      const { error } = await supabase.from('posts').delete().eq('id', postId);
+      if (error) {
+        console.error('[PostRepository] Error deleting post from Supabase:', error);
+        throw new Error(error.message);
+      }
+      mockPosts.delete(postId);
+      return true;
+    }
+
+    const existed = mockPosts.has(postId);
+    mockPosts.delete(postId);
+    for (let i = mockComments.length - 1; i >= 0; i--) {
+      if (mockComments[i].post_id === postId) {
+        mockComments.splice(i, 1);
+      }
+    }
+    return existed;
   }
 
   /**

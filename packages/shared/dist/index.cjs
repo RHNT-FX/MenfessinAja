@@ -26,9 +26,12 @@ __export(index_exports, {
   CreateLostFoundSchema: () => CreateLostFoundSchema,
   CreateMarketplaceSchema: () => CreateMarketplaceSchema,
   CreateMenfessSchema: () => CreateMenfessSchema,
+  DeletePostSchema: () => DeletePostSchema,
+  FlagUserSchema: () => FlagUserSchema,
   LoginSchema: () => LoginSchema,
   ModeratePostSchema: () => ModeratePostSchema,
-  RegisterSchema: () => RegisterSchema
+  RegisterSchema: () => RegisterSchema,
+  UnbanUserSchema: () => UnbanUserSchema
 });
 module.exports = __toCommonJS(index_exports);
 
@@ -78,7 +81,17 @@ var ModeratePostSchema = import_zod.z.object({
 });
 var BanUserSchema = import_zod.z.object({
   user_id: import_zod.z.string().uuid("ID User tidak valid"),
-  alasan: import_zod.z.string().min(5, "Alasan pemblokiran minimal 5 karakter")
+  alasan: import_zod.z.string().min(3, "Alasan pemblokiran minimal 3 karakter").optional()
+});
+var FlagUserSchema = import_zod.z.object({
+  user_id: import_zod.z.string().uuid("ID User tidak valid"),
+  alasan: import_zod.z.string().optional()
+});
+var UnbanUserSchema = import_zod.z.object({
+  user_id: import_zod.z.string().uuid("ID User tidak valid")
+});
+var DeletePostSchema = import_zod.z.object({
+  alasan: import_zod.z.string().optional()
 });
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
@@ -88,7 +101,10 @@ var BanUserSchema = import_zod.z.object({
   CreateLostFoundSchema,
   CreateMarketplaceSchema,
   CreateMenfessSchema,
+  DeletePostSchema,
+  FlagUserSchema,
   LoginSchema,
   ModeratePostSchema,
-  RegisterSchema
+  RegisterSchema,
+  UnbanUserSchema
 });

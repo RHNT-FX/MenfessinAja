@@ -133,4 +133,58 @@ export class UserRepository {
     }
     return null;
   }
+
+  static async findAll(options?: {
+    status?: UserStatus | 'all';
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ users: Omit<UserEntity, 'password_hash'>[]; total: number }> {
+    const limit = options?.limit || 50;
+    const offset = options?.offset || 0;
+    const status = options?.status;
+    const search = options?.search;
+
+    if (isSupabaseConfigured) {
+      let query = supabase
+        .from('users')
+        .select('id, email, role, status, created_at', { count: 'exact' });
+
+      if (status && status !== 'all') {
+        query = query.eq('status', status);
+      }
+      if (search) {
+        query = query.ilike('email', `%${search}%`);
+      }
+
+      query = query
+        .order('created_at', { ascending: false })
+        .range(offset, offset + limit - 1);
+
+      const { data, error, count } = await query;
+      if (error) {
+        console.error('[UserRepository] Error fetching users from Supabase:', error);
+        throw new Error(error.message);
+      }
+
+      return {
+        users: (data as Omit<UserEntity, 'password_hash'>[]) || [],
+        total: count || (data?.length || 0)
+      };
+    }
+
+    let all = Array.from(mockUsers.values()).map(({ password_hash, ...u }) => u);
+    if (status && status !== 'all') {
+      all = all.filter((u) => u.status === status);
+    }
+    if (search) {
+      const q = search.toLowerCase();
+      all = all.filter((u) => u.email.toLowerCase().includes(q));
+    }
+
+    return {
+      users: all.slice(offset, offset + limit),
+      total: all.length
+    };
+  }
 }

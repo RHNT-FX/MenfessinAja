@@ -44,7 +44,17 @@ var ModeratePostSchema = z.object({
 });
 var BanUserSchema = z.object({
   user_id: z.string().uuid("ID User tidak valid"),
-  alasan: z.string().min(5, "Alasan pemblokiran minimal 5 karakter")
+  alasan: z.string().min(3, "Alasan pemblokiran minimal 3 karakter").optional()
+});
+var FlagUserSchema = z.object({
+  user_id: z.string().uuid("ID User tidak valid"),
+  alasan: z.string().optional()
+});
+var UnbanUserSchema = z.object({
+  user_id: z.string().uuid("ID User tidak valid")
+});
+var DeletePostSchema = z.object({
+  alasan: z.string().optional()
 });
 export {
   BanUserSchema,
@@ -53,7 +63,10 @@ export {
   CreateLostFoundSchema,
   CreateMarketplaceSchema,
   CreateMenfessSchema,
+  DeletePostSchema,
+  FlagUserSchema,
   LoginSchema,
   ModeratePostSchema,
-  RegisterSchema
+  RegisterSchema,
+  UnbanUserSchema
 };

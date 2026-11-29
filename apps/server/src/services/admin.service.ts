@@ -2,9 +2,9 @@
 // ADMIN MODERATION SERVICE (SRS FR-006, FR-007, SDD 4.5, 4.8, 4.9)
 // =====================================================================
 
-import type { Post } from '@menfessin-aja/shared';
+import type { Post, UserStatus } from '@menfessin-aja/shared';
 import { ModerationRepository, type ModerationLogEntity } from '../repositories/moderation.repository.js';
-import { PostRepository } from '../repositories/post.repository.js';
+import { PostRepository, type FindPostsOptions, type PostWithMeta } from '../repositories/post.repository.js';
 import { UserRepository } from '../repositories/user.repository.js';
 
 export interface ModeratePostInput {
@@ -25,6 +25,128 @@ export class AdminService {
       limit: 50,
     });
     return posts;
+  }
+
+  /**
+   * Memantau seluruh postingan biasa (menfess, marketplace, lost & found)
+   */
+  static async getAllPosts(options: FindPostsOptions = {}): Promise<{ posts: PostWithMeta[]; total: number }> {
+    return PostRepository.findAll(options);
+  }
+
+  /**
+   * Menghapus postingan tertentu secara permanen oleh Admin
+   */
+  static async deletePost(input: {
+    adminId: string;
+    adminEmail?: string;
+    postId: string;
+    alasan?: string;
+  }): Promise<{ success: boolean; postId: string }> {
+    const { adminId, adminEmail, postId, alasan } = input;
+
+    const post = await PostRepository.findById(postId);
+    if (!post) {
+      throw new Error('Postingan tidak ditemukan');
+    }
+
+    await PostRepository.delete(postId);
+
+    // Tulis ke audit log permanen
+    await ModerationRepository.createLog({
+      adminId,
+      adminEmail,
+      postId: '00000000-0000-0000-0000-000000000000',
+      keputusan: 'reject',
+      alasan: `[POST DELETED] Postingan kategori [${post.kategori}] dihapus oleh admin. Alasan: ${alasan || 'Pelanggaran ketentuan komunitas'}`,
+      postSnippet: post.teks_konten.slice(0, 80),
+    });
+
+    return { success: true, postId };
+  }
+
+  /**
+   * Memberi flag / menandai (menangguhkan) akun pengguna
+   */
+  static async flagUser(input: {
+    adminId: string;
+    adminEmail?: string;
+    userId: string;
+    alasan?: string;
+  }) {
+    const { adminId, adminEmail, userId, alasan } = input;
+
+    const user = await UserRepository.findById(userId);
+    if (!user) {
+      throw new Error('Pengguna tidak ditemukan');
+    }
+
+    if (user.role === 'admin') {
+      throw new Error('Tidak dapat memberi flag pada akun Administrator');
+    }
+
+    const updatedUser = await UserRepository.updateStatus(userId, 'suspended');
+
+    await ModerationRepository.createLog({
+      adminId,
+      adminEmail,
+      postId: '00000000-0000-0000-0000-000000000000',
+      keputusan: 'reject',
+      alasan: `[USER FLAGGED] Akun ${user.email} ditandai (suspended). Alasan: ${alasan || 'Peringatan moderasi / konten mencurigakan'}`,
+      postSnippet: `Flag akun pengguna: ${user.email}`,
+    });
+
+    return updatedUser;
+  }
+
+  /**
+   * Memulihkan status akun pengguna menjadi aktif (Unban / Unsuspend)
+   */
+  static async unbanUser(input: {
+    adminId: string;
+    adminEmail?: string;
+    userId: string;
+  }) {
+    const { adminId, adminEmail, userId } = input;
+
+    const user = await UserRepository.findById(userId);
+    if (!user) {
+      throw new Error('Pengguna tidak ditemukan');
+    }
+
+    const updatedUser = await UserRepository.updateStatus(userId, 'active');
+
+    await ModerationRepository.createLog({
+      adminId,
+      adminEmail,
+      postId: '00000000-0000-0000-0000-000000000000',
+      keputusan: 'approve',
+      alasan: `[USER UNBANNED] Status akun ${user.email} dipulihkan menjadi aktif kembali.`,
+      postSnippet: `Pemulihan akun pengguna: ${user.email}`,
+    });
+
+    return updatedUser;
+  }
+
+  /**
+   * Mengambil daftar seluruh pengguna terdaftar
+   */
+  static async getAllUsers(options?: {
+    status?: UserStatus | 'all';
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = options?.page || 1;
+    const limit = options?.limit || 50;
+    const offset = (page - 1) * limit;
+
+    return UserRepository.findAll({
+      status: options?.status,
+      search: options?.search,
+      limit,
+      offset,
+    });
   }
 
   /**
@@ -78,7 +200,7 @@ export class AdminService {
   /**
    * Memblokir akun pengguna pelanggar (User Ban)
    */
-  static async banUser(input: { adminId: string; adminEmail?: string; userId: string; alasan: string }) {
+  static async banUser(input: { adminId: string; adminEmail?: string; userId: string; alasan?: string }) {
     const { adminId, adminEmail, userId, alasan } = input;
 
     const user = await UserRepository.findById(userId);

@@ -3,11 +3,170 @@
 // Menangani aksi moderasi konten, audit log, dan pemblokiran pengguna
 // =====================================================================
 
-import { BanUserSchema, ModeratePostSchema } from '@menfessin-aja/shared';
+import { BanUserSchema, FlagUserSchema, ModeratePostSchema, UnbanUserSchema } from '@menfessin-aja/shared';
 import type { Context } from 'hono';
 import { AdminService } from '../services/admin.service.js';
 
 export class AdminController {
+  /**
+   * GET /api/admin/posts
+   * Mengambil semua postingan biasa (menfess, marketplace, lost & found) dengan filter
+   */
+  static async getAllPosts(c: Context) {
+    try {
+      const kategori = c.req.query('kategori') as any;
+      const status = c.req.query('status') as any;
+      const page = Math.max(1, Number(c.req.query('page')) || 1);
+      const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || 20));
+      const search = c.req.query('search') || '';
+
+      const result = await AdminService.getAllPosts({
+        kategori,
+        status,
+        page,
+        limit,
+        search,
+      });
+
+      return c.json({
+        success: true,
+        data: result,
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal memuat kiriman komunitas' }, 500);
+    }
+  }
+
+  /**
+   * DELETE /api/admin/posts/:id
+   * Menghapus postingan permanen oleh Admin
+   */
+  static async deletePost(c: Context) {
+    try {
+      const admin = c.get('user');
+      const postId = c.req.param('id');
+      const body = await c.req.json().catch(() => ({}));
+      const alasan = body?.alasan || 'Dihapus oleh Administrator';
+
+      if (!postId) {
+        return c.json({ success: false, error: 'ID Postingan wajib disertakan' }, 400);
+      }
+
+      const result = await AdminService.deletePost({
+        adminId: admin.id,
+        adminEmail: admin.email,
+        postId,
+        alasan,
+      });
+
+      return c.json({
+        success: true,
+        message: 'Postingan berhasil dihapus secara permanen',
+        data: result,
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal menghapus postingan' }, 500);
+    }
+  }
+
+  /**
+   * GET /api/admin/users
+   * Mengambil daftar pengguna terdaftar untuk dipantau admin
+   */
+  static async getAllUsers(c: Context) {
+    try {
+      const status = c.req.query('status') as any;
+      const search = c.req.query('search') || '';
+      const page = Math.max(1, Number(c.req.query('page')) || 1);
+      const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || 50));
+
+      const result = await AdminService.getAllUsers({
+        status,
+        search,
+        page,
+        limit,
+      });
+
+      return c.json({
+        success: true,
+        data: result,
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal mengambil daftar pengguna' }, 500);
+    }
+  }
+
+  /**
+   * POST /api/admin/users/flag
+   * Memberi flag / tanda peringatan (suspend) ke akun pengguna
+   */
+  static async flagUser(c: Context) {
+    try {
+      const admin = c.get('user');
+      const body = await c.req.json();
+      const parseResult = FlagUserSchema.safeParse(body);
+
+      if (!parseResult.success) {
+        return c.json({
+          success: false,
+          error: parseResult.error.errors[0]?.message || 'Input flag pengguna tidak valid',
+        }, 400);
+      }
+
+      const { user_id, alasan } = parseResult.data;
+
+      const flaggedUser = await AdminService.flagUser({
+        adminId: admin.id,
+        adminEmail: admin.email,
+        userId: user_id,
+        alasan,
+      });
+
+      return c.json({
+        success: true,
+        message: `Akun pengguna ${flaggedUser?.email} berhasil ditandai (suspended)`,
+        data: flaggedUser,
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal memberi flag pada pengguna' }, 400);
+    }
+  }
+
+  /**
+   * POST /api/admin/users/unban
+   * Memulihkan status akun pengguna (Unban / Unsuspend)
+   */
+  static async unbanUser(c: Context) {
+    try {
+      const admin = c.get('user');
+      const body = await c.req.json();
+      const parseResult = UnbanUserSchema.safeParse(body);
+
+      if (!parseResult.success) {
+        return c.json({
+          success: false,
+          error: parseResult.error.errors[0]?.message || 'Input pemulihan akun tidak valid',
+        }, 400);
+      }
+
+      const { user_id } = parseResult.data;
+
+      const restoredUser = await AdminService.unbanUser({
+        adminId: admin.id,
+        adminEmail: admin.email,
+        userId: user_id,
+      });
+
+      return c.json({
+        success: true,
+        message: `Status akun pengguna ${restoredUser?.email} berhasil dipulihkan menjadi aktif`,
+        data: restoredUser,
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal memulihkan status akun pengguna' }, 400);
+    }
+  }
+
   /**
    * GET /api/admin/posts/flagged
    */
@@ -96,7 +255,7 @@ export class AdminController {
         adminId: admin.id,
         adminEmail: admin.email,
         userId: user_id,
-        alasan,
+        alasan: alasan || 'Pelanggaran pedoman komunitas',
       });
 
       return c.json({

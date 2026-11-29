@@ -12,17 +12,26 @@ export const adminRouter = new Hono();
 // Seluruh rute admin wajib otentikasi JWT dan ber-role admin
 adminRouter.use('*', requireAuth, requireAdmin);
 
-// Antrean konten mencurigakan / flagged
+// 1. Pantau Seluruh Postingan (Menfess, Marketplace, Lost & Found)
+adminRouter.get('/posts', AdminController.getAllPosts);
+
+// 2. Hapus Postingan Tertentu oleh Admin
+adminRouter.delete('/posts/:id', AdminController.deletePost);
+
+// 3. Antrean konten mencurigakan / flagged
 adminRouter.get('/posts/flagged', AdminController.getFlaggedPosts);
 
-// Aksi moderasi (Setujui / Tolak) & penulisan audit log
+// 4. Aksi moderasi (Setujui / Tolak) & penulisan audit log
 adminRouter.post('/posts/moderate', AdminController.moderatePost);
 
-// Log audit moderasi permanen
+// 5. Log audit moderasi permanen
 adminRouter.get('/logs', AdminController.getAuditLogs);
 
-// Pemblokiran akun pengguna (User Ban)
+// 6. Manajemen Pengguna (Daftar, Flag/Suspend, Ban, Unban)
+adminRouter.get('/users', AdminController.getAllUsers);
+adminRouter.post('/users/flag', AdminController.flagUser);
 adminRouter.post('/users/ban', AdminController.banUser);
+adminRouter.post('/users/unban', AdminController.unbanUser);
 
-// Ringkasan metrik statistik dasbor
+// 7. Ringkasan metrik statistik dasbor
 adminRouter.get('/stats', AdminController.getStats);
