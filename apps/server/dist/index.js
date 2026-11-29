@@ -112,7 +112,7 @@ var require_main = __commonJS({
     var fs = __require("fs");
     var path2 = __require("path");
     var os = __require("os");
-    var crypto8 = __require("crypto");
+    var crypto7 = __require("crypto");
     var packageJson = require_package();
     var version5 = packageJson.version;
     var LINE = /(?:^|^)\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?(?:$|$)/mg;
@@ -331,7 +331,7 @@ var require_main = __commonJS({
       const authTag = ciphertext.subarray(-16);
       ciphertext = ciphertext.subarray(12, -16);
       try {
-        const aesgcm = crypto8.createDecipheriv("aes-256-gcm", key, nonce);
+        const aesgcm = crypto7.createDecipheriv("aes-256-gcm", key, nonce);
         aesgcm.setAuthTag(authTag);
         return `${aesgcm.update(ciphertext)}${aesgcm.final()}`;
       } catch (error) {
@@ -2574,14 +2574,14 @@ var require_jwa = __commonJS({
   "../../node_modules/jwa/index.js"(exports, module) {
     "use strict";
     var Buffer2 = require_safe_buffer().Buffer;
-    var crypto8 = __require("crypto");
+    var crypto7 = __require("crypto");
     var formatEcdsa = require_ecdsa_sig_formatter();
     var util2 = __require("util");
     var MSG_INVALID_ALGORITHM = '"%s" is not a valid algorithm.\n  Supported algorithms are:\n  "HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512" and "none".';
     var MSG_INVALID_SECRET = "secret must be a string or buffer";
     var MSG_INVALID_VERIFIER_KEY = "key must be a string or a buffer";
     var MSG_INVALID_SIGNER_KEY = "key must be a string, a buffer or an object";
-    var supportsKeyObjects = typeof crypto8.createPublicKey === "function";
+    var supportsKeyObjects = typeof crypto7.createPublicKey === "function";
     if (supportsKeyObjects) {
       MSG_INVALID_VERIFIER_KEY += " or a KeyObject";
       MSG_INVALID_SECRET += "or a KeyObject";
@@ -2671,17 +2671,17 @@ var require_jwa = __commonJS({
       return function sign(thing, secret) {
         checkIsSecretKey(secret);
         thing = normalizeInput(thing);
-        var hmac = crypto8.createHmac("sha" + bits, secret);
+        var hmac = crypto7.createHmac("sha" + bits, secret);
         var sig = (hmac.update(thing), hmac.digest("base64"));
         return fromBase64(sig);
       };
     }
     var bufferEqual;
-    var timingSafeEqual = "timingSafeEqual" in crypto8 ? function timingSafeEqual2(a, b) {
+    var timingSafeEqual = "timingSafeEqual" in crypto7 ? function timingSafeEqual2(a, b) {
       if (a.byteLength !== b.byteLength) {
         return false;
       }
-      return crypto8.timingSafeEqual(a, b);
+      return crypto7.timingSafeEqual(a, b);
     } : function timingSafeEqual2(a, b) {
       if (!bufferEqual) {
         bufferEqual = require_buffer_equal_constant_time();
@@ -2698,7 +2698,7 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto8.createSign("RSA-SHA" + bits);
+        var signer = crypto7.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign(privateKey, "base64"));
         return fromBase64(sig);
       };
@@ -2708,7 +2708,7 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto8.createVerify("RSA-SHA" + bits);
+        var verifier = crypto7.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify(publicKey, signature, "base64");
       };
@@ -2717,11 +2717,11 @@ var require_jwa = __commonJS({
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto8.createSign("RSA-SHA" + bits);
+        var signer = crypto7.createSign("RSA-SHA" + bits);
         var sig = (signer.update(thing), signer.sign({
           key: privateKey,
-          padding: crypto8.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto8.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto7.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto7.constants.RSA_PSS_SALTLEN_DIGEST
         }, "base64"));
         return fromBase64(sig);
       };
@@ -2731,12 +2731,12 @@ var require_jwa = __commonJS({
         checkIsPublicKey(publicKey);
         thing = normalizeInput(thing);
         signature = toBase64(signature);
-        var verifier = crypto8.createVerify("RSA-SHA" + bits);
+        var verifier = crypto7.createVerify("RSA-SHA" + bits);
         verifier.update(thing);
         return verifier.verify({
           key: publicKey,
-          padding: crypto8.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto8.constants.RSA_PSS_SALTLEN_DIGEST
+          padding: crypto7.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto7.constants.RSA_PSS_SALTLEN_DIGEST
         }, signature, "base64");
       };
     }
@@ -7049,630 +7049,6 @@ var serve = (options, listeningListener) => {
   return server;
 };
 
-// ../../node_modules/@hono/node-server/dist/vercel.mjs
-import { Http2ServerRequest as Http2ServerRequest22, constants as h2constants2 } from "http2";
-import { Http2ServerRequest as Http2ServerRequest3 } from "http2";
-import { Readable as Readable2 } from "stream";
-import crypto3 from "crypto";
-var RequestError2 = class extends Error {
-  constructor(message, options) {
-    super(message, options);
-    this.name = "RequestError";
-  }
-};
-var toRequestError2 = (e) => {
-  if (e instanceof RequestError2) {
-    return e;
-  }
-  return new RequestError2(e.message, { cause: e });
-};
-var GlobalRequest2 = global.Request;
-var Request3 = class extends GlobalRequest2 {
-  constructor(input, options) {
-    if (typeof input === "object" && getRequestCache2 in input) {
-      input = input[getRequestCache2]();
-    }
-    if (typeof options?.body?.getReader !== "undefined") {
-      ;
-      options.duplex ??= "half";
-    }
-    super(input, options);
-  }
-};
-var newHeadersFromIncoming2 = (incoming) => {
-  const headerRecord = [];
-  const rawHeaders = incoming.rawHeaders;
-  for (let i = 0; i < rawHeaders.length; i += 2) {
-    const { [i]: key, [i + 1]: value } = rawHeaders;
-    if (key.charCodeAt(0) !== /*:*/
-    58) {
-      headerRecord.push([key, value]);
-    }
-  }
-  return new Headers(headerRecord);
-};
-var wrapBodyStream2 = /* @__PURE__ */ Symbol("wrapBodyStream");
-var newRequestFromIncoming2 = (method, url, headers, incoming, abortController) => {
-  const init = {
-    method,
-    headers,
-    signal: abortController.signal
-  };
-  if (method === "TRACE") {
-    init.method = "GET";
-    const req = new Request3(url, init);
-    Object.defineProperty(req, "method", {
-      get() {
-        return "TRACE";
-      }
-    });
-    return req;
-  }
-  if (!(method === "GET" || method === "HEAD")) {
-    if ("rawBody" in incoming && incoming.rawBody instanceof Buffer) {
-      init.body = new ReadableStream({
-        start(controller) {
-          controller.enqueue(incoming.rawBody);
-          controller.close();
-        }
-      });
-    } else if (incoming[wrapBodyStream2]) {
-      let reader;
-      init.body = new ReadableStream({
-        async pull(controller) {
-          try {
-            reader ||= Readable2.toWeb(incoming).getReader();
-            const { done, value } = await reader.read();
-            if (done) {
-              controller.close();
-            } else {
-              controller.enqueue(value);
-            }
-          } catch (error) {
-            controller.error(error);
-          }
-        }
-      });
-    } else {
-      init.body = Readable2.toWeb(incoming);
-    }
-  }
-  return new Request3(url, init);
-};
-var getRequestCache2 = /* @__PURE__ */ Symbol("getRequestCache");
-var requestCache2 = /* @__PURE__ */ Symbol("requestCache");
-var incomingKey2 = /* @__PURE__ */ Symbol("incomingKey");
-var urlKey2 = /* @__PURE__ */ Symbol("urlKey");
-var headersKey2 = /* @__PURE__ */ Symbol("headersKey");
-var abortControllerKey2 = /* @__PURE__ */ Symbol("abortControllerKey");
-var getAbortController2 = /* @__PURE__ */ Symbol("getAbortController");
-var requestPrototype2 = {
-  get method() {
-    return this[incomingKey2].method || "GET";
-  },
-  get url() {
-    return this[urlKey2];
-  },
-  get headers() {
-    return this[headersKey2] ||= newHeadersFromIncoming2(this[incomingKey2]);
-  },
-  [getAbortController2]() {
-    this[getRequestCache2]();
-    return this[abortControllerKey2];
-  },
-  [getRequestCache2]() {
-    this[abortControllerKey2] ||= new AbortController();
-    return this[requestCache2] ||= newRequestFromIncoming2(
-      this.method,
-      this[urlKey2],
-      this.headers,
-      this[incomingKey2],
-      this[abortControllerKey2]
-    );
-  }
-};
-[
-  "body",
-  "bodyUsed",
-  "cache",
-  "credentials",
-  "destination",
-  "integrity",
-  "mode",
-  "redirect",
-  "referrer",
-  "referrerPolicy",
-  "signal",
-  "keepalive"
-].forEach((k) => {
-  Object.defineProperty(requestPrototype2, k, {
-    get() {
-      return this[getRequestCache2]()[k];
-    }
-  });
-});
-["arrayBuffer", "blob", "clone", "formData", "json", "text"].forEach((k) => {
-  Object.defineProperty(requestPrototype2, k, {
-    value: function() {
-      return this[getRequestCache2]()[k]();
-    }
-  });
-});
-Object.defineProperty(requestPrototype2, /* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom"), {
-  value: function(depth, options, inspectFn) {
-    const props = {
-      method: this.method,
-      url: this.url,
-      headers: this.headers,
-      nativeRequest: this[requestCache2]
-    };
-    return `Request (lightweight) ${inspectFn(props, { ...options, depth: depth == null ? null : depth - 1 })}`;
-  }
-});
-Object.setPrototypeOf(requestPrototype2, Request3.prototype);
-var newRequest2 = (incoming, defaultHostname) => {
-  const req = Object.create(requestPrototype2);
-  req[incomingKey2] = incoming;
-  const incomingUrl = incoming.url || "";
-  if (incomingUrl[0] !== "/" && // short-circuit for performance. most requests are relative URL.
-  (incomingUrl.startsWith("http://") || incomingUrl.startsWith("https://"))) {
-    if (incoming instanceof Http2ServerRequest3) {
-      throw new RequestError2("Absolute URL for :path is not allowed in HTTP/2");
-    }
-    try {
-      const url2 = new URL(incomingUrl);
-      req[urlKey2] = url2.href;
-    } catch (e) {
-      throw new RequestError2("Invalid absolute URL", { cause: e });
-    }
-    return req;
-  }
-  const host = (incoming instanceof Http2ServerRequest3 ? incoming.authority : incoming.headers.host) || defaultHostname;
-  if (!host) {
-    throw new RequestError2("Missing host header");
-  }
-  let scheme;
-  if (incoming instanceof Http2ServerRequest3) {
-    scheme = incoming.scheme;
-    if (!(scheme === "http" || scheme === "https")) {
-      throw new RequestError2("Unsupported scheme");
-    }
-  } else {
-    scheme = incoming.socket && incoming.socket.encrypted ? "https" : "http";
-  }
-  const url = new URL(`${scheme}://${host}${incomingUrl}`);
-  if (url.hostname.length !== host.length && url.hostname !== host.replace(/:\d+$/, "")) {
-    throw new RequestError2("Invalid host header");
-  }
-  req[urlKey2] = url.href;
-  return req;
-};
-var responseCache2 = /* @__PURE__ */ Symbol("responseCache");
-var getResponseCache2 = /* @__PURE__ */ Symbol("getResponseCache");
-var cacheKey2 = /* @__PURE__ */ Symbol("cache");
-var GlobalResponse2 = global.Response;
-var Response22 = class _Response2 {
-  #body;
-  #init;
-  [getResponseCache2]() {
-    delete this[cacheKey2];
-    return this[responseCache2] ||= new GlobalResponse2(this.#body, this.#init);
-  }
-  constructor(body, init) {
-    let headers;
-    this.#body = body;
-    if (init instanceof _Response2) {
-      const cachedGlobalResponse = init[responseCache2];
-      if (cachedGlobalResponse) {
-        this.#init = cachedGlobalResponse;
-        this[getResponseCache2]();
-        return;
-      } else {
-        this.#init = init.#init;
-        headers = new Headers(init.#init.headers);
-      }
-    } else {
-      this.#init = init;
-    }
-    if (typeof body === "string" || typeof body?.getReader !== "undefined" || body instanceof Blob || body instanceof Uint8Array) {
-      ;
-      this[cacheKey2] = [init?.status || 200, body, headers || init?.headers];
-    }
-  }
-  get headers() {
-    const cache = this[cacheKey2];
-    if (cache) {
-      if (!(cache[2] instanceof Headers)) {
-        cache[2] = new Headers(
-          cache[2] || { "content-type": "text/plain; charset=UTF-8" }
-        );
-      }
-      return cache[2];
-    }
-    return this[getResponseCache2]().headers;
-  }
-  get status() {
-    return this[cacheKey2]?.[0] ?? this[getResponseCache2]().status;
-  }
-  get ok() {
-    const status = this.status;
-    return status >= 200 && status < 300;
-  }
-};
-["body", "bodyUsed", "redirected", "statusText", "trailers", "type", "url"].forEach((k) => {
-  Object.defineProperty(Response22.prototype, k, {
-    get() {
-      return this[getResponseCache2]()[k];
-    }
-  });
-});
-["arrayBuffer", "blob", "clone", "formData", "json", "text"].forEach((k) => {
-  Object.defineProperty(Response22.prototype, k, {
-    value: function() {
-      return this[getResponseCache2]()[k]();
-    }
-  });
-});
-Object.defineProperty(Response22.prototype, /* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom"), {
-  value: function(depth, options, inspectFn) {
-    const props = {
-      status: this.status,
-      headers: this.headers,
-      ok: this.ok,
-      nativeResponse: this[responseCache2]
-    };
-    return `Response (lightweight) ${inspectFn(props, { ...options, depth: depth == null ? null : depth - 1 })}`;
-  }
-});
-Object.setPrototypeOf(Response22, GlobalResponse2);
-Object.setPrototypeOf(Response22.prototype, GlobalResponse2.prototype);
-async function readWithoutBlocking2(readPromise) {
-  return Promise.race([readPromise, Promise.resolve().then(() => Promise.resolve(void 0))]);
-}
-function writeFromReadableStreamDefaultReader2(reader, writable, currentReadPromise) {
-  const cancel = (error) => {
-    reader.cancel(error).catch(() => {
-    });
-  };
-  writable.on("close", cancel);
-  writable.on("error", cancel);
-  (currentReadPromise ?? reader.read()).then(flow, handleStreamError);
-  return reader.closed.finally(() => {
-    writable.off("close", cancel);
-    writable.off("error", cancel);
-  });
-  function handleStreamError(error) {
-    if (error) {
-      writable.destroy(error);
-    }
-  }
-  function onDrain() {
-    reader.read().then(flow, handleStreamError);
-  }
-  function flow({ done, value }) {
-    try {
-      if (done) {
-        writable.end();
-      } else if (!writable.write(value)) {
-        writable.once("drain", onDrain);
-      } else {
-        return reader.read().then(flow, handleStreamError);
-      }
-    } catch (e) {
-      handleStreamError(e);
-    }
-  }
-}
-function writeFromReadableStream2(stream, writable) {
-  if (stream.locked) {
-    throw new TypeError("ReadableStream is locked.");
-  } else if (writable.destroyed) {
-    return;
-  }
-  return writeFromReadableStreamDefaultReader2(stream.getReader(), writable);
-}
-var buildOutgoingHttpHeaders2 = (headers) => {
-  const res = {};
-  if (!(headers instanceof Headers)) {
-    headers = new Headers(headers ?? void 0);
-  }
-  const cookies = [];
-  for (const [k, v] of headers) {
-    if (k === "set-cookie") {
-      cookies.push(v);
-    } else {
-      res[k] = v;
-    }
-  }
-  if (cookies.length > 0) {
-    res["set-cookie"] = cookies;
-  }
-  res["content-type"] ??= "text/plain; charset=UTF-8";
-  return res;
-};
-var X_ALREADY_SENT2 = "x-hono-already-sent";
-if (typeof global.crypto === "undefined") {
-  global.crypto = crypto3;
-}
-var outgoingEnded2 = /* @__PURE__ */ Symbol("outgoingEnded");
-var incomingDraining2 = /* @__PURE__ */ Symbol("incomingDraining");
-var DRAIN_TIMEOUT_MS2 = 500;
-var MAX_DRAIN_BYTES2 = 64 * 1024 * 1024;
-var drainIncoming2 = (incoming) => {
-  const incomingWithDrainState = incoming;
-  if (incoming.destroyed || incomingWithDrainState[incomingDraining2]) {
-    return;
-  }
-  incomingWithDrainState[incomingDraining2] = true;
-  if (incoming instanceof Http2ServerRequest22) {
-    try {
-      ;
-      incoming.stream?.close?.(h2constants2.NGHTTP2_NO_ERROR);
-    } catch {
-    }
-    return;
-  }
-  let bytesRead = 0;
-  const cleanup = () => {
-    clearTimeout(timer);
-    incoming.off("data", onData);
-    incoming.off("end", cleanup);
-    incoming.off("error", cleanup);
-  };
-  const forceClose = () => {
-    cleanup();
-    const socket = incoming.socket;
-    if (socket && !socket.destroyed) {
-      socket.destroySoon();
-    }
-  };
-  const timer = setTimeout(forceClose, DRAIN_TIMEOUT_MS2);
-  timer.unref?.();
-  const onData = (chunk) => {
-    bytesRead += chunk.length;
-    if (bytesRead > MAX_DRAIN_BYTES2) {
-      forceClose();
-    }
-  };
-  incoming.on("data", onData);
-  incoming.on("end", cleanup);
-  incoming.on("error", cleanup);
-  incoming.resume();
-};
-var handleRequestError2 = () => new Response(null, {
-  status: 400
-});
-var handleFetchError2 = (e) => new Response(null, {
-  status: e instanceof Error && (e.name === "TimeoutError" || e.constructor.name === "TimeoutError") ? 504 : 500
-});
-var handleResponseError2 = (e, outgoing) => {
-  const err = e instanceof Error ? e : new Error("unknown error", { cause: e });
-  if (err.code === "ERR_STREAM_PREMATURE_CLOSE") {
-    console.info("The user aborted a request.");
-  } else {
-    console.error(e);
-    if (!outgoing.headersSent) {
-      outgoing.writeHead(500, { "Content-Type": "text/plain" });
-    }
-    outgoing.end(`Error: ${err.message}`);
-    outgoing.destroy(err);
-  }
-};
-var flushHeaders2 = (outgoing) => {
-  if ("flushHeaders" in outgoing && outgoing.writable) {
-    outgoing.flushHeaders();
-  }
-};
-var responseViaCache2 = async (res, outgoing) => {
-  let [status, body, header] = res[cacheKey2];
-  let hasContentLength = false;
-  if (!header) {
-    header = { "content-type": "text/plain; charset=UTF-8" };
-  } else if (header instanceof Headers) {
-    hasContentLength = header.has("content-length");
-    header = buildOutgoingHttpHeaders2(header);
-  } else if (Array.isArray(header)) {
-    const headerObj = new Headers(header);
-    hasContentLength = headerObj.has("content-length");
-    header = buildOutgoingHttpHeaders2(headerObj);
-  } else {
-    for (const key in header) {
-      if (key.length === 14 && key.toLowerCase() === "content-length") {
-        hasContentLength = true;
-        break;
-      }
-    }
-  }
-  if (!hasContentLength) {
-    if (typeof body === "string") {
-      header["Content-Length"] = Buffer.byteLength(body);
-    } else if (body instanceof Uint8Array) {
-      header["Content-Length"] = body.byteLength;
-    } else if (body instanceof Blob) {
-      header["Content-Length"] = body.size;
-    }
-  }
-  outgoing.writeHead(status, header);
-  if (typeof body === "string" || body instanceof Uint8Array) {
-    outgoing.end(body);
-  } else if (body instanceof Blob) {
-    outgoing.end(new Uint8Array(await body.arrayBuffer()));
-  } else {
-    flushHeaders2(outgoing);
-    await writeFromReadableStream2(body, outgoing)?.catch(
-      (e) => handleResponseError2(e, outgoing)
-    );
-  }
-  ;
-  outgoing[outgoingEnded2]?.();
-};
-var isPromise2 = (res) => typeof res.then === "function";
-var responseViaResponseObject2 = async (res, outgoing, options = {}) => {
-  if (isPromise2(res)) {
-    if (options.errorHandler) {
-      try {
-        res = await res;
-      } catch (err) {
-        const errRes = await options.errorHandler(err);
-        if (!errRes) {
-          return;
-        }
-        res = errRes;
-      }
-    } else {
-      res = await res.catch(handleFetchError2);
-    }
-  }
-  if (cacheKey2 in res) {
-    return responseViaCache2(res, outgoing);
-  }
-  const resHeaderRecord = buildOutgoingHttpHeaders2(res.headers);
-  if (res.body) {
-    const reader = res.body.getReader();
-    const values = [];
-    let done = false;
-    let currentReadPromise = void 0;
-    if (resHeaderRecord["transfer-encoding"] !== "chunked") {
-      let maxReadCount = 2;
-      for (let i = 0; i < maxReadCount; i++) {
-        currentReadPromise ||= reader.read();
-        const chunk = await readWithoutBlocking2(currentReadPromise).catch((e) => {
-          console.error(e);
-          done = true;
-        });
-        if (!chunk) {
-          if (i === 1) {
-            await new Promise((resolve) => setTimeout(resolve));
-            maxReadCount = 3;
-            continue;
-          }
-          break;
-        }
-        currentReadPromise = void 0;
-        if (chunk.value) {
-          values.push(chunk.value);
-        }
-        if (chunk.done) {
-          done = true;
-          break;
-        }
-      }
-      if (done && !("content-length" in resHeaderRecord)) {
-        resHeaderRecord["content-length"] = values.reduce((acc, value) => acc + value.length, 0);
-      }
-    }
-    outgoing.writeHead(res.status, resHeaderRecord);
-    values.forEach((value) => {
-      ;
-      outgoing.write(value);
-    });
-    if (done) {
-      outgoing.end();
-    } else {
-      if (values.length === 0) {
-        flushHeaders2(outgoing);
-      }
-      await writeFromReadableStreamDefaultReader2(reader, outgoing, currentReadPromise);
-    }
-  } else if (resHeaderRecord[X_ALREADY_SENT2]) {
-  } else {
-    outgoing.writeHead(res.status, resHeaderRecord);
-    outgoing.end();
-  }
-  ;
-  outgoing[outgoingEnded2]?.();
-};
-var getRequestListener2 = (fetchCallback, options = {}) => {
-  const autoCleanupIncoming = options.autoCleanupIncoming ?? true;
-  if (options.overrideGlobalObjects !== false && global.Request !== Request3) {
-    Object.defineProperty(global, "Request", {
-      value: Request3
-    });
-    Object.defineProperty(global, "Response", {
-      value: Response22
-    });
-  }
-  return async (incoming, outgoing) => {
-    let res, req;
-    try {
-      req = newRequest2(incoming, options.hostname);
-      let incomingEnded = !autoCleanupIncoming || incoming.method === "GET" || incoming.method === "HEAD";
-      if (!incomingEnded) {
-        ;
-        incoming[wrapBodyStream2] = true;
-        incoming.on("end", () => {
-          incomingEnded = true;
-        });
-        if (incoming instanceof Http2ServerRequest22) {
-          ;
-          outgoing[outgoingEnded2] = () => {
-            if (!incomingEnded) {
-              setTimeout(() => {
-                if (!incomingEnded) {
-                  setTimeout(() => {
-                    drainIncoming2(incoming);
-                  });
-                }
-              });
-            }
-          };
-        }
-        outgoing.on("finish", () => {
-          if (!incomingEnded) {
-            drainIncoming2(incoming);
-          }
-        });
-      }
-      outgoing.on("close", () => {
-        const abortController = req[abortControllerKey2];
-        if (abortController) {
-          if (incoming.errored) {
-            req[abortControllerKey2].abort(incoming.errored.toString());
-          } else if (!outgoing.writableFinished) {
-            req[abortControllerKey2].abort("Client connection prematurely closed.");
-          }
-        }
-        if (!incomingEnded) {
-          setTimeout(() => {
-            if (!incomingEnded) {
-              setTimeout(() => {
-                drainIncoming2(incoming);
-              });
-            }
-          });
-        }
-      });
-      res = fetchCallback(req, { incoming, outgoing });
-      if (cacheKey2 in res) {
-        return responseViaCache2(res, outgoing);
-      }
-    } catch (e) {
-      if (!res) {
-        if (options.errorHandler) {
-          res = await options.errorHandler(req ? e : toRequestError2(e));
-          if (!res) {
-            return;
-          }
-        } else if (!req) {
-          res = handleRequestError2();
-        } else {
-          res = handleFetchError2(e);
-        }
-      } else {
-        return handleResponseError2(e, outgoing);
-      }
-    }
-    try {
-      return await responseViaResponseObject2(res, outgoing, options);
-    } catch (e) {
-      return handleResponseError2(e, outgoing);
-    }
-  };
-};
-var handle = (app2) => {
-  return getRequestListener2(app2.fetch);
-};
-
 // ../../node_modules/hono/dist/request/constants.js
 var GET_MATCH_RESULT = /* @__PURE__ */ Symbol();
 
@@ -7783,10 +7159,10 @@ var getPattern = (label, next) => {
   if (label === "*") return "*";
   const match2 = label.match(/^\:([^\{\}]+)(?:\{(.+)\})?$/);
   if (match2) {
-    const cacheKey3 = `${label}#${next}`;
-    if (!patternCache[cacheKey3]) {
-      if (match2[2]) patternCache[cacheKey3] = next && next[0] !== ":" && next[0] !== "*" ? [
-        cacheKey3,
+    const cacheKey2 = `${label}#${next}`;
+    if (!patternCache[cacheKey2]) {
+      if (match2[2]) patternCache[cacheKey2] = next && next[0] !== ":" && next[0] !== "*" ? [
+        cacheKey2,
         match2[1],
         new RegExp(`^${match2[2]}(?=/${next})`)
       ] : [
@@ -7794,13 +7170,13 @@ var getPattern = (label, next) => {
         match2[1],
         new RegExp(`^${match2[2]}$`)
       ];
-      else patternCache[cacheKey3] = [
+      else patternCache[cacheKey2] = [
         label,
         match2[1],
         true
       ];
     }
-    return patternCache[cacheKey3];
+    return patternCache[cacheKey2];
   }
   return null;
 };
@@ -13730,7 +13106,7 @@ var BanUserSchema = external_exports.object({
 });
 
 // src/repositories/moderation.repository.ts
-import crypto4 from "crypto";
+import crypto3 from "crypto";
 
 // ../../node_modules/@supabase/supabase-js/dist/tracingRegistry.mjs
 var EXTRACTOR_KEY = /* @__PURE__ */ Symbol.for("@supabase/supabase-js.traceContextExtractor");
@@ -34568,7 +33944,7 @@ var ModerationRepository = class {
    */
   static async createLog(payload) {
     const log2 = {
-      id: crypto4.randomUUID(),
+      id: crypto3.randomUUID(),
       admin_id: payload.adminId,
       post_id: payload.postId,
       keputusan: payload.keputusan,
@@ -34623,7 +33999,7 @@ var ModerationRepository = class {
 };
 
 // src/repositories/post.repository.ts
-import crypto5 from "crypto";
+import crypto4 from "crypto";
 var mockPosts = /* @__PURE__ */ new Map();
 var mockComments = [];
 var mockUserVotes = /* @__PURE__ */ new Map();
@@ -34651,7 +34027,7 @@ var PostRepository = class {
   static async create(postData) {
     const newPost = {
       ...postData,
-      id: crypto5.randomUUID(),
+      id: crypto4.randomUUID(),
       created_at: (/* @__PURE__ */ new Date()).toISOString()
     };
     if (isSupabaseConfigured) {
@@ -34814,7 +34190,7 @@ var PostRepository = class {
    */
   static async addComment(postId, userId, isiKomentar) {
     const comment = {
-      id: crypto5.randomUUID(),
+      id: crypto4.randomUUID(),
       post_id: postId,
       user_id: userId,
       isi_komentar: isiKomentar,
@@ -34851,7 +34227,7 @@ var PostRepository = class {
 
 // src/repositories/user.repository.ts
 var import_bcryptjs = __toESM(require_bcryptjs(), 1);
-import crypto6 from "crypto";
+import crypto5 from "crypto";
 var mockUsers = /* @__PURE__ */ new Map();
 var defaultPasswordHash = import_bcryptjs.default.hashSync("password123", 10);
 mockUsers.set("admin@menfessinaja.ac.id", {
@@ -34899,7 +34275,7 @@ var UserRepository = class {
   }
   static async create(payload) {
     const newUser = {
-      id: crypto6.randomUUID(),
+      id: crypto5.randomUUID(),
       email: payload.email.toLowerCase().trim(),
       password_hash: payload.password_hash,
       role: payload.role || "member",
@@ -35407,7 +34783,7 @@ healthRouter.get("/", (c) => {
     service: "Menfessin Aja API Server",
     version: "1.0.0",
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-    uptime: process.uptime()
+    uptime: typeof process !== "undefined" && typeof process.uptime === "function" ? process.uptime() : 0
   });
 });
 
@@ -35946,12 +35322,12 @@ init_env();
 
 // src/utils/midtrans.ts
 init_env();
-import crypto7 from "crypto";
+import crypto6 from "crypto";
 function verifyMidtransSignature(orderId, statusCode, grossAmount, serverKey, signatureKey) {
   const cleanAmount = grossAmount.includes(".") ? grossAmount : `${grossAmount}.00`;
   const rawClean = grossAmount.replace(/\.00$/, "");
-  const hashStandard = crypto7.createHash("sha512").update(`${orderId}${statusCode}${cleanAmount}${serverKey}`).digest("hex");
-  const hashRaw = crypto7.createHash("sha512").update(`${orderId}${statusCode}${rawClean}${serverKey}`).digest("hex");
+  const hashStandard = crypto6.createHash("sha512").update(`${orderId}${statusCode}${cleanAmount}${serverKey}`).digest("hex");
+  const hashRaw = crypto6.createHash("sha512").update(`${orderId}${statusCode}${rawClean}${serverKey}`).digest("hex");
   return hashStandard === signatureKey || hashRaw === signatureKey;
 }
 async function createSnapTransaction(params) {
@@ -36378,17 +35754,7 @@ if (isDirectRun) {
     port: ENV.PORT
   });
 }
-var nodeHandler = handle(app);
-var hybridHandler = function(req, res) {
-  if (res && typeof res.setHeader === "function") {
-    return nodeHandler(req, res);
-  }
-  return app.fetch(req, res);
-};
-Object.assign(hybridHandler, app);
-hybridHandler.fetch = app.fetch.bind(app);
-hybridHandler.request = app.request.bind(app);
-var index_default = hybridHandler;
+var index_default = app;
 export {
   app,
   index_default as default

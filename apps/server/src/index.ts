@@ -1,5 +1,4 @@
 import { serve } from '@hono/node-server';
-import { handle as nodeHandle } from '@hono/node-server/vercel';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
@@ -65,18 +64,5 @@ if (isDirectRun) {
   });
 }
 
-const nodeHandler = nodeHandle(app);
-
-const hybridHandler: any = function (req: any, res?: any) {
-  if (res && typeof res.setHeader === 'function') {
-    return nodeHandler(req, res);
-  }
-  return app.fetch(req, res);
-};
-
-Object.assign(hybridHandler, app);
-hybridHandler.fetch = app.fetch.bind(app);
-hybridHandler.request = app.request.bind(app);
-
 export { app };
-export default hybridHandler;
+export default app;
