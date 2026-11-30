@@ -40,15 +40,23 @@ export class PostService {
     // 2. Tahap 2: Moderasi AI NLP (Juan Router / Heuristic)
     const moderation = await AiModerationService.evaluateText(sanitizedText);
 
-    // 3. Simpan ke database dengan status hasil evaluasi AI ('approved' atau 'flagged')
+    // 3. Simpan ke database dengan status hasil evaluasi AI ('approved', 'flagged', atau 'pending_payment')
+    // Jika user memilih Superchat berbayar, postingan disimpan sebagai 'pending_payment'
+    // sampai transaksi Midtrans diverifikasi settlement oleh webhook.
+    const initialStatus: PostStatus = !moderation.isSafe
+      ? 'flagged'
+      : isSuperchat
+      ? 'pending_payment'
+      : 'approved';
+
     const post = await PostRepository.create({
       user_id: userId,
       kategori: 'menfess',
       teks_konten: sanitizedText,
       media_url: mediaUrl,
       ai_score: moderation.aiScore,
-      status: moderation.status,
-      is_boosted: isSuperchat,
+      status: initialStatus,
+      is_boosted: false, // Hanya aktif menjadi true setelah lunas diverifikasi
       upvotes_count: 0,
       extra_meta: {
         category_pill: categoryPill,
@@ -116,14 +124,16 @@ export class PostService {
     const sanitizedDesc = sanitizeContent(deskripsi).sanitizedText;
     const sanitizedTitle = sanitizeContent(judul).sanitizedText;
 
+    const initialStatus: PostStatus = isBoosted ? 'pending_payment' : 'approved';
+
     return PostRepository.create({
       user_id: userId,
       kategori: 'marketplace',
       teks_konten: sanitizedDesc,
       media_url: mediaUrl || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80',
       ai_score: 0.01,
-      status: 'approved',
-      is_boosted: isBoosted,
+      status: initialStatus,
+      is_boosted: false, // Hanya aktif setelah pembayaran settlement
       upvotes_count: 0,
       extra_meta: {
         judul: sanitizedTitle,
@@ -134,6 +144,27 @@ export class PostService {
         status_barang: 'Tersedia'
       }
     });
+  }
+
+  /**
+   * Mengubah status postingan berbayar pending_payment menjadi postingan reguler gratis
+   */
+  static async publishRegular(postId: string, userId: string): Promise<Post> {
+    const post = await PostRepository.findById(postId);
+    if (!post) {
+      throw new Error('Postingan tidak ditemukan');
+    }
+    if (post.user_id !== userId) {
+      throw new Error('Anda tidak memiliki akses untuk mengubah postingan ini');
+    }
+    const updated = await PostRepository.update(postId, {
+      status: 'approved',
+      is_boosted: false
+    });
+    if (!updated) {
+      throw new Error('Gagal memperbarui status postingan');
+    }
+    return updated;
   }
 
   /**

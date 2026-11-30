@@ -23,6 +23,9 @@ postsRouter.post('/marketplace', requireAuth, PostController.createMarketplace);
 // Lost and Found (wajib login)
 postsRouter.post('/lost_found', requireAuth, PostController.createLostFound);
 
+// Publikasikan sebagai reguler gratis jika membatalkan boost/superchat
+postsRouter.post('/:id/publish-regular', requireAuth, PostController.publishRegular);
+
 // Tandai selesai / terjual (resolve)
 postsRouter.put('/:id/resolve', requireAuth, PostController.resolvePost);
 

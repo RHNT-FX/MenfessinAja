@@ -15,7 +15,7 @@ export interface User {
 }
 
 export type PostCategory = 'menfess' | 'marketplace' | 'lost_found';
-export type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold';
+export type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold' | 'pending_payment';
 
 export interface PostExtraMeta {
   // Marketplace

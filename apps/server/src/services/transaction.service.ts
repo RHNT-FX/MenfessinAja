@@ -155,10 +155,11 @@ export class TransactionService {
     // 3. Update status pembayaran di database
     await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
 
-    // 4. Jika lunas (settlement), aktifkan is_boosted = true pada postingan
+    // 4. Jika lunas (settlement), aktifkan is_boosted = true dan pastikan status = 'approved'
     if (shouldBoost && transaction.post_id) {
       await PostRepository.update(transaction.post_id, {
-        is_boosted: true
+        is_boosted: true,
+        status: 'approved'
       });
     }
 
@@ -204,10 +205,11 @@ export class TransactionService {
     // Update status transaksi menjadi 'settlement'
     await TransactionRepository.updateStatus(orderId, 'settlement', 'qris_simulated');
 
-    // Aktifkan boost pada postingan terkait
+    // Aktifkan boost pada postingan terkait dan ubah status menjadi approved
     if (transaction.post_id) {
       await PostRepository.update(transaction.post_id, {
-        is_boosted: true
+        is_boosted: true,
+        status: 'approved'
       });
     }
 

@@ -144,6 +144,7 @@ interface CheckoutState {
 }
 
 const activeCheckout = ref<CheckoutState | null>(null);
+const pendingCreatedPost = ref<FeedPost | null>(null);
 const isPaying = ref(false);
 const isOpeningQris = ref(false);
 let pollInterval: ReturnType<typeof setInterval> | null = null;
@@ -164,11 +165,27 @@ function startStatusPolling(orderId: string, postId: string) {
         if (activeCheckout.value) {
           activeCheckout.value.status = 'settlement';
         }
-        const targetPost = posts.value.find((p) => p.id === postId);
-        if (targetPost) {
-          targetPost.is_boosted = true;
+        if (pendingCreatedPost.value) {
+          posts.value.unshift({
+            ...pendingCreatedPost.value,
+            is_boosted: true
+          });
+          pendingCreatedPost.value = null;
+        } else {
+          const targetPost = posts.value.find((p) => p.id === postId);
+          if (targetPost) {
+            targetPost.is_boosted = true;
+          }
         }
         stopStatusPolling();
+        composeResult.value = {
+          success: true,
+          flagged: false,
+          message: '✓ Pembayaran Berhasil! Menfess Anda telah diterbitkan dan disematkan di posisi teratas.'
+        };
+        setTimeout(() => {
+          closeCreateModal(false);
+        }, 1500);
       }
     } catch {
       // Abaikan error polling berkala
@@ -197,18 +214,49 @@ async function triggerSnapPay(tokenToUse?: string) {
       (window as any).snap.pay(token, {
         onSuccess: () => {
           if (activeCheckout.value) activeCheckout.value.status = 'settlement';
-          const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
-          if (targetPost) targetPost.is_boosted = true;
+          if (pendingCreatedPost.value) {
+            posts.value.unshift({
+              ...pendingCreatedPost.value,
+              is_boosted: true
+            });
+            pendingCreatedPost.value = null;
+          } else {
+            const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
+            if (targetPost) targetPost.is_boosted = true;
+          }
           stopStatusPolling();
+          composeResult.value = {
+            success: true,
+            flagged: false,
+            message: '✓ Pembayaran Berhasil! Menfess Anda telah disematkan di posisi teratas.'
+          };
+          setTimeout(() => {
+            closeCreateModal(false);
+          }, 1500);
         },
         onPending: () => {
           if (activeCheckout.value) activeCheckout.value.status = 'pending';
+          composeResult.value = {
+            success: false,
+            flagged: false,
+            message: 'Menunggu pembayaran diselesaikan via aplikasi perbankan/e-wallet Anda.'
+          };
         },
         onError: (err: any) => {
           console.warn('[Midtrans] Error payment:', err);
+          composeResult.value = {
+            success: false,
+            flagged: false,
+            message: 'Terjadi kendala pada sesi Midtrans. Silakan coba kembali.'
+          };
         },
         onClose: () => {
           console.log('[Midtrans] Pop-up ditutup oleh pengguna');
+          composeResult.value = {
+            success: false,
+            flagged: false,
+            message: 'Pembayaran pop-up belum diselesaikan. Silakan lanjutkan bayar, terbitkan biasa, atau batalkan draf.'
+          };
         }
       });
     }
@@ -228,13 +276,26 @@ async function handleSimulatePayment() {
     });
     if (res.success) {
       activeCheckout.value.status = 'settlement';
-      const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
-      if (targetPost) {
-        targetPost.is_boosted = true;
+      if (pendingCreatedPost.value) {
+        posts.value.unshift({
+          ...pendingCreatedPost.value,
+          is_boosted: true
+        });
+        pendingCreatedPost.value = null;
+      } else {
+        const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
+        if (targetPost) {
+          targetPost.is_boosted = true;
+        }
       }
       stopStatusPolling();
+      composeResult.value = {
+        success: true,
+        flagged: false,
+        message: '✓ Simulasi Pembayaran Sukses! Menfess Anda kini disematkan di posisi teratas.'
+      };
       setTimeout(() => {
-        closeCreateModal();
+        closeCreateModal(false);
       }, 1500);
     }
   } catch (err: any) {
@@ -244,36 +305,53 @@ async function handleSimulatePayment() {
   }
 }
 
-function handleKeepAsNormalPost() {
+async function handleKeepAsNormalPost() {
   stopStatusPolling();
   const wasId = activeCheckout.value?.postId;
-  closeCreateModal();
   if (wasId) {
-    alert('Kiriman Anda tetap diterbitkan sebagai Menfess biasa (tanpa disematkan).');
+    try {
+      await apiFetch(`/api/posts/${wasId}/publish-regular`, { method: 'POST' });
+    } catch (e) {
+      console.warn('Gagal mengubah ke reguler:', e);
+    }
   }
+  if (pendingCreatedPost.value) {
+    posts.value.unshift({
+      ...pendingCreatedPost.value,
+      is_boosted: false
+    });
+    pendingCreatedPost.value = null;
+  }
+  closeCreateModal(false);
+  alert('Kiriman Anda berhasil diterbitkan sebagai Menfess biasa (tanpa disematkan).');
 }
 
 async function handleCancelAndDeletePost() {
-  if (!activeCheckout.value?.postId) {
-    closeCreateModal();
-    return;
-  }
-  const postId = activeCheckout.value.postId;
+  const postId = activeCheckout.value?.postId;
   stopStatusPolling();
-  try {
-    await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
-    posts.value = posts.value.filter((p) => p.id !== postId);
-  } catch (e) {
-    console.warn('Gagal menghapus postingan:', e);
+  if (postId) {
+    try {
+      await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
+      posts.value = posts.value.filter((p) => p.id !== postId);
+    } catch (e) {
+      console.warn('Gagal menghapus postingan:', e);
+    }
   }
-  closeCreateModal();
+  pendingCreatedPost.value = null;
+  closeCreateModal(false);
   alert('Kiriman Menfess Anda telah dibatalkan dan dihapus.');
 }
 
-function closeCreateModal() {
+function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   stopStatusPolling();
+  const willDelete = typeof shouldDeleteUnpaid === 'boolean' ? shouldDeleteUnpaid : true;
+  if (willDelete && activeCheckout.value && activeCheckout.value.status !== 'settlement' && activeCheckout.value.postId) {
+    const unpayId = activeCheckout.value.postId;
+    apiFetch(`/api/posts/${unpayId}`, { method: 'DELETE' }).catch(() => {});
+  }
   isCreateOpen.value = false;
   activeCheckout.value = null;
+  pendingCreatedPost.value = null;
   teksKonten.value = '';
   isSuperchatSelected.value = false;
   turnstileToken.value = '';
@@ -436,7 +514,7 @@ async function handleVote(post: FeedPost, direction: 'up' | 'down') {
 }
 
 async function handleSubmitPost() {
-  if (!teksKonten.value.trim() || isSubmitting.value) return;
+  if (!teksKonten.value.trim() || isSubmitting.value || Boolean(activeCheckout.value)) return;
 
   if (!turnstileToken.value) {
     composeResult.value = {
@@ -468,60 +546,20 @@ async function handleSubmitPost() {
         message: 'Konten Anda memerlukan peninjauan oleh tim moderasi dan telah masuk antrean admin.'
       };
       setTimeout(() => {
-        isCreateOpen.value = false;
-        teksKonten.value = '';
-        removeImage();
-        composeResult.value = null;
+        closeCreateModal(false);
       }, 2000);
-    } else {
-      if (res.data) {
-        const postObj = (res.data as any).post || res.data;
-        if (postObj && postObj.id) {
-          posts.value.unshift({
-            ...postObj,
-            comments_count: postObj.comments_count || 0
-          });
-        }
-      }
+      return;
+    }
 
-      // Jika memilih Superchat/Pinned Post, lakukan checkout Snap QRIS
-      if (isSuperchatSelected.value && res.data?.id) {
-        try {
-          const checkoutRes = await apiFetch('/api/transactions/checkout', {
-            method: 'POST',
-            body: JSON.stringify({
-              post_id: res.data.id,
-              feature_type: 'superchat',
-              gross_amount: 5000
-            })
-          });
+    const postObj = (res.data as any).post || res.data;
 
-          if (checkoutRes.success && checkoutRes.data) {
-            activeCheckout.value = {
-              orderId: checkoutRes.data.orderId,
-              token: checkoutRes.data.token,
-              redirectUrl: checkoutRes.data.redirectUrl,
-              grossAmount: checkoutRes.data.grossAmount,
-              status: 'pending',
-              postId: res.data.id
-            };
-
-            // Mulai polling verifikasi webhook otomatis
-            startStatusPolling(checkoutRes.data.orderId, res.data.id);
-
-            composeResult.value = {
-              success: true,
-              flagged: false,
-              message: 'Menfess terbit! Selesaikan pembayaran QRIS di samping untuk menyematkan ke urutan teratas.'
-            };
-
-            // Munculkan pop-up Snap secara halus
-            await triggerSnapPay(checkoutRes.data.token);
-            return;
-          }
-        } catch (checkoutErr: any) {
-          console.warn('Gagal checkout superchat:', checkoutErr);
-        }
+    // Jika TIDAK memilih Superchat (Menfess reguler bebas biaya)
+    if (!isSuperchatSelected.value) {
+      if (postObj && postObj.id) {
+        posts.value.unshift({
+          ...postObj,
+          comments_count: postObj.comments_count || 0
+        });
       }
 
       composeResult.value = {
@@ -531,8 +569,60 @@ async function handleSubmitPost() {
       };
 
       setTimeout(() => {
-        closeCreateModal();
-      }, 1800);
+        closeCreateModal(false);
+      }, 1500);
+      return;
+    }
+
+    // Jika MEMILIH Superchat (Berbayar Rp5.000)
+    // Postingan berstatus 'pending_payment' dan BELUM ditayangkan ke linimasa
+    if (postObj && postObj.id) {
+      pendingCreatedPost.value = {
+        ...postObj,
+        comments_count: postObj.comments_count || 0
+      };
+
+      try {
+        const checkoutRes = await apiFetch('/api/transactions/checkout', {
+          method: 'POST',
+          body: JSON.stringify({
+            post_id: postObj.id,
+            feature_type: 'superchat',
+            gross_amount: 5000
+          })
+        });
+
+        if (checkoutRes.success && checkoutRes.data) {
+          activeCheckout.value = {
+            orderId: checkoutRes.data.orderId,
+            token: checkoutRes.data.token,
+            redirectUrl: checkoutRes.data.redirectUrl,
+            grossAmount: checkoutRes.data.grossAmount,
+            status: 'pending',
+            postId: postObj.id
+          };
+
+          // Mulai polling verifikasi webhook otomatis
+          startStatusPolling(checkoutRes.data.orderId, postObj.id);
+
+          composeResult.value = {
+            success: true,
+            flagged: false,
+            message: 'Draf menfess dibuat! Silakan selesaikan pembayaran QRIS untuk menyematkan ke urutan teratas.'
+          };
+
+          // Munculkan pop-up Snap secara halus
+          await triggerSnapPay(checkoutRes.data.token);
+          return;
+        }
+      } catch (checkoutErr: any) {
+        console.warn('Gagal checkout superchat:', checkoutErr);
+        composeResult.value = {
+          success: false,
+          flagged: false,
+          message: checkoutErr.message || 'Gagal memproses transaksi Superchat'
+        };
+      }
     }
   } catch (err: any) {
     composeResult.value = {
@@ -782,8 +872,9 @@ function formatRelativeTime(dateStr?: string): string {
       <div class="bg-canvas border border-border w-full max-w-4xl p-6 sm:p-8 rounded-sm shadow-2xl relative my-8">
         <!-- Close Button -->
         <button
-          @click="isCreateOpen = false"
-          class="absolute top-5 right-5 text-ink-muted hover:text-ink p-1 transition-colors"
+          @click="closeCreateModal(true)"
+          class="absolute top-5 right-5 text-ink-muted hover:text-ink p-1 transition-colors cursor-pointer"
+          title="Tutup & Batalkan"
         >
           <X class="w-5 h-5" />
         </button>
@@ -968,11 +1059,13 @@ function formatRelativeTime(dateStr?: string): string {
             <!-- Toggle Superchat Option -->
             <label
               class="p-3.5 bg-primary-soft border border-primary/30 rounded-sm cursor-pointer hover:border-primary transition-all flex items-start gap-3 select-none"
+              :class="{ 'opacity-60 cursor-not-allowed': Boolean(activeCheckout) }"
             >
               <input
                 type="checkbox"
                 v-model="isSuperchatSelected"
-                class="accent-primary mt-1 w-4 h-4 cursor-pointer"
+                :disabled="Boolean(activeCheckout)"
+                class="accent-primary mt-1 w-4 h-4 cursor-pointer disabled:cursor-not-allowed"
               />
               <div class="text-xs flex-1">
                 <div class="font-bold text-primary flex items-center justify-between">
@@ -1023,7 +1116,7 @@ function formatRelativeTime(dateStr?: string): string {
             <div class="flex items-center gap-3 pt-2">
               <button
                 @click="handleSubmitPost"
-                :disabled="!teksKonten.trim() || isSubmitting || !turnstileToken"
+                :disabled="!teksKonten.trim() || isSubmitting || !turnstileToken || Boolean(activeCheckout)"
                 class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
               >
                 <Loader2 v-if="isSubmitting || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
@@ -1031,15 +1124,19 @@ function formatRelativeTime(dateStr?: string): string {
                   {{
                     isSubmitting
                       ? 'Mengevaluasi AI...'
+                      : activeCheckout
+                      ? 'Menunggu Pembayaran Superchat...'
                       : !turnstileToken && teksKonten.trim()
                       ? 'Menunggu Cloudflare...'
+                      : isSuperchatSelected
+                      ? 'Kirim Menfess & Bayar Superchat'
                       : 'Kirim Menfess'
                   }}
                 </span>
               </button>
               <button
-                @click="isCreateOpen = false"
-                class="bg-surface border border-border text-ink hover:bg-surface-muted text-xs font-semibold px-4 py-2.5 rounded-sm transition-colors"
+                @click="closeCreateModal(true)"
+                class="bg-surface border border-border text-ink hover:bg-surface-muted text-xs font-semibold px-4 py-2.5 rounded-sm transition-colors cursor-pointer"
               >
                 Batal
               </button>

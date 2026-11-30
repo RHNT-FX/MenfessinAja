@@ -10,7 +10,7 @@ interface User {
     created_at: string;
 }
 type PostCategory = 'menfess' | 'marketplace' | 'lost_found';
-type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold';
+type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold' | 'pending_payment';
 interface PostExtraMeta {
     harga?: number;
     whatsapp?: string;

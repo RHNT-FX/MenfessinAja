@@ -207,6 +207,28 @@ export class PostController {
   }
 
   /**
+   * POST /api/posts/:id/publish-regular
+   * Mempublikasikan draf pending_payment menjadi postingan biasa tanpa biaya
+   */
+  static async publishRegular(c: Context) {
+    try {
+      const user = c.get('user');
+      if (!user) {
+        return c.json({ success: false, error: 'Otentikasi diperlukan' }, 401);
+      }
+      const id = c.req.param('id');
+      const post = await PostService.publishRegular(id, user.id);
+      return c.json({
+        success: true,
+        message: 'Postingan berhasil diterbitkan sebagai postingan reguler.',
+        data: post
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal menerbitkan postingan' }, 400);
+    }
+  }
+
+  /**
    * PUT /api/posts/:id/resolve
    * Tandai barang terjual atau laporan selesai
    */

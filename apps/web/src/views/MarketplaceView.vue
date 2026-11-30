@@ -68,6 +68,7 @@ interface BoostCheckoutState {
 }
 
 const activeBoostCheckout = ref<BoostCheckoutState | null>(null);
+const pendingCreatedProduct = ref<MarketplaceItem | null>(null);
 const isPayingBoost = ref(false);
 const isOpeningBoostQris = ref(false);
 let boostPollInterval: ReturnType<typeof setInterval> | null = null;
@@ -88,11 +89,23 @@ function startBoostPolling(orderId: string, postId: string) {
         if (activeBoostCheckout.value) {
           activeBoostCheckout.value.status = 'settlement';
         }
-        const targetProd = products.value.find((p) => p.id === postId);
-        if (targetProd) {
-          targetProd.is_boosted = true;
+        if (pendingCreatedProduct.value) {
+          products.value.unshift({
+            ...pendingCreatedProduct.value,
+            is_boosted: true
+          });
+          selectedProduct.value = products.value[0];
+          pendingCreatedProduct.value = null;
+        } else {
+          const targetProd = products.value.find((p) => p.id === postId);
+          if (targetProd) {
+            targetProd.is_boosted = true;
+          }
         }
         stopBoostPolling();
+        setTimeout(() => {
+          closeCreateModal(false);
+        }, 1500);
       }
     } catch {
       // Abaikan error polling berkala
@@ -121,9 +134,21 @@ async function triggerBoostSnapPay(tokenToUse?: string) {
       (window as any).snap.pay(token, {
         onSuccess: () => {
           if (activeBoostCheckout.value) activeBoostCheckout.value.status = 'settlement';
-          const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
-          if (targetProd) targetProd.is_boosted = true;
+          if (pendingCreatedProduct.value) {
+            products.value.unshift({
+              ...pendingCreatedProduct.value,
+              is_boosted: true
+            });
+            selectedProduct.value = products.value[0];
+            pendingCreatedProduct.value = null;
+          } else {
+            const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
+            if (targetProd) targetProd.is_boosted = true;
+          }
           stopBoostPolling();
+          setTimeout(() => {
+            closeCreateModal(false);
+          }, 1500);
         },
         onPending: () => {
           if (activeBoostCheckout.value) activeBoostCheckout.value.status = 'pending';
@@ -152,13 +177,22 @@ async function handleSimulateBoostPayment() {
     });
     if (res.success) {
       activeBoostCheckout.value.status = 'settlement';
-      const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
-      if (targetProd) {
-        targetProd.is_boosted = true;
+      if (pendingCreatedProduct.value) {
+        products.value.unshift({
+          ...pendingCreatedProduct.value,
+          is_boosted: true
+        });
+        selectedProduct.value = products.value[0];
+        pendingCreatedProduct.value = null;
+      } else {
+        const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
+        if (targetProd) {
+          targetProd.is_boosted = true;
+        }
       }
       stopBoostPolling();
       setTimeout(() => {
-        closeCreateModal();
+        closeCreateModal(false);
       }, 1500);
     }
   } catch (err: any) {
@@ -168,36 +202,54 @@ async function handleSimulateBoostPayment() {
   }
 }
 
-function handleKeepAsNormalListing() {
+async function handleKeepAsNormalListing() {
   stopBoostPolling();
   const wasId = activeBoostCheckout.value?.postId;
-  closeCreateModal();
   if (wasId) {
-    alert('Barang Anda tetap dipasang sebagai listing biasa (tanpa disematkan di posisi teratas).');
+    try {
+      await apiFetch(`/api/posts/${wasId}/publish-regular`, { method: 'POST' });
+    } catch (e) {
+      console.warn('Gagal mengubah listing ke reguler:', e);
+    }
   }
+  if (pendingCreatedProduct.value) {
+    products.value.unshift({
+      ...pendingCreatedProduct.value,
+      is_boosted: false
+    });
+    selectedProduct.value = products.value[0];
+    pendingCreatedProduct.value = null;
+  }
+  closeCreateModal(false);
+  alert('Barang Anda berhasil dipasang sebagai listing biasa (tanpa disematkan).');
 }
 
 async function handleCancelAndDeleteListing() {
-  if (!activeBoostCheckout.value?.postId) {
-    closeCreateModal();
-    return;
-  }
-  const postId = activeBoostCheckout.value.postId;
+  const postId = activeBoostCheckout.value?.postId;
   stopBoostPolling();
-  try {
-    await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
-    products.value = products.value.filter((p) => p.id !== postId);
-  } catch (e) {
-    console.warn('Gagal menghapus postingan barang:', e);
+  if (postId) {
+    try {
+      await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
+      products.value = products.value.filter((p) => p.id !== postId);
+    } catch (e) {
+      console.warn('Gagal menghapus postingan barang:', e);
+    }
   }
-  closeCreateModal();
+  pendingCreatedProduct.value = null;
+  closeCreateModal(false);
   alert('Pemasangan iklan telah dibatalkan dan dihapus.');
 }
 
-function closeCreateModal() {
+function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   stopBoostPolling();
+  const willDelete = typeof shouldDeleteUnpaid === 'boolean' ? shouldDeleteUnpaid : true;
+  if (willDelete && activeBoostCheckout.value && activeBoostCheckout.value.status !== 'settlement' && activeBoostCheckout.value.postId) {
+    const unpayId = activeBoostCheckout.value.postId;
+    apiFetch(`/api/posts/${unpayId}`, { method: 'DELETE' }).catch(() => {});
+  }
   isCreateOpen.value = false;
   activeBoostCheckout.value = null;
+  pendingCreatedProduct.value = null;
   formTitle.value = '';
   formPrice.value = '';
   formDesc.value = '';
@@ -352,40 +404,45 @@ async function handleCreateProduct() {
         description: res.data.teks_konten,
         sellerWa: formWa.value || '081234567890'
       };
-      products.value.unshift(newItem);
-      selectedProduct.value = newItem;
 
-      // Jika memilih Boost Listing, lakukan checkout Snap QRIS dan tampilkan modal pembayaran
-      if (isBoostedSelected.value && res.data?.id) {
-        try {
-          const checkoutRes = await apiFetch('/api/transactions/checkout', {
-            method: 'POST',
-            body: JSON.stringify({
-              post_id: res.data.id,
-              feature_type: 'boost_listing',
-              gross_amount: 5000
-            })
-          });
-
-          if (checkoutRes.success && checkoutRes.data?.token) {
-            activeBoostCheckout.value = {
-              orderId: checkoutRes.data.orderId,
-              token: checkoutRes.data.token,
-              grossAmount: checkoutRes.data.grossAmount || 5000,
-              status: 'pending',
-              postId: res.data.id
-            };
-
-            startBoostPolling(checkoutRes.data.orderId, res.data.id);
-            await triggerBoostSnapPay(checkoutRes.data.token);
-            return;
-          }
-        } catch (checkoutErr: any) {
-          console.warn('[Marketplace] Boost checkout notice:', checkoutErr);
-        }
+      // Jika TIDAK memilih Boost Listing (Pasang iklan gratis biasa)
+      if (!isBoostedSelected.value) {
+        products.value.unshift(newItem);
+        selectedProduct.value = newItem;
+        closeCreateModal(false);
+        return;
       }
 
-      closeCreateModal();
+      // Jika MEMILIH Boost Listing (Berbayar Rp5.000)
+      // Simpan draf barang tanpa menayangkannya ke katalog publik terlebih dahulu
+      pendingCreatedProduct.value = newItem;
+
+      try {
+        const checkoutRes = await apiFetch('/api/transactions/checkout', {
+          method: 'POST',
+          body: JSON.stringify({
+            post_id: res.data.id,
+            feature_type: 'boost_listing',
+            gross_amount: 5000
+          })
+        });
+
+        if (checkoutRes.success && checkoutRes.data?.token) {
+          activeBoostCheckout.value = {
+            orderId: checkoutRes.data.orderId,
+            token: checkoutRes.data.token,
+            grossAmount: checkoutRes.data.grossAmount || 5000,
+            status: 'pending',
+            postId: res.data.id
+          };
+
+          startBoostPolling(checkoutRes.data.orderId, res.data.id);
+          await triggerBoostSnapPay(checkoutRes.data.token);
+          return;
+        }
+      } catch (checkoutErr: any) {
+        console.warn('[Marketplace] Boost checkout notice:', checkoutErr);
+      }
     }
   } catch (err: any) {
     alert(err.message || 'Gagal memasang barang');
@@ -653,8 +710,9 @@ function formatRupiah(num: number) {
     >
       <div class="bg-canvas border border-border w-full max-w-lg p-6 sm:p-8 rounded-sm shadow-2xl relative my-8">
         <button
-          @click="closeCreateModal"
-          class="absolute top-5 right-5 text-ink-muted hover:text-ink p-1 transition-colors"
+          @click="closeCreateModal(true)"
+          class="absolute top-5 right-5 text-ink-muted hover:text-ink p-1 transition-colors cursor-pointer"
+          title="Tutup & Batalkan"
         >
           <X class="w-5 h-5" />
         </button>
@@ -926,8 +984,8 @@ function formatRupiah(num: number) {
             </button>
             <button
               type="button"
-              @click="closeCreateModal"
-              class="bg-surface border border-border text-ink px-4 py-2.5 rounded-sm hover:bg-surface-muted transition-colors"
+              @click="closeCreateModal(true)"
+              class="bg-surface border border-border text-ink px-4 py-2.5 rounded-sm hover:bg-surface-muted transition-colors cursor-pointer"
             >
               Batal
             </button>

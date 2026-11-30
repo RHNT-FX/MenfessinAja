@@ -35099,14 +35099,16 @@ var PostService = class {
     const sanitization = sanitizeContent(teksKonten);
     const sanitizedText = sanitization.sanitizedText;
     const moderation = await AiModerationService.evaluateText(sanitizedText);
+    const initialStatus = !moderation.isSafe ? "flagged" : isSuperchat ? "pending_payment" : "approved";
     const post2 = await PostRepository.create({
       user_id: userId,
       kategori: "menfess",
       teks_konten: sanitizedText,
       media_url: mediaUrl,
       ai_score: moderation.aiScore,
-      status: moderation.status,
-      is_boosted: isSuperchat,
+      status: initialStatus,
+      is_boosted: false,
+      // Hanya aktif menjadi true setelah lunas diverifikasi
       upvotes_count: 0,
       extra_meta: {
         category_pill: categoryPill,
@@ -35153,14 +35155,16 @@ var PostService = class {
     const { userId, judul, deskripsi, harga, whatsapp, kondisi = "bekas", lokasi = "Sekitar kampus", mediaUrl, isBoosted = false } = input;
     const sanitizedDesc = sanitizeContent(deskripsi).sanitizedText;
     const sanitizedTitle = sanitizeContent(judul).sanitizedText;
+    const initialStatus = isBoosted ? "pending_payment" : "approved";
     return PostRepository.create({
       user_id: userId,
       kategori: "marketplace",
       teks_konten: sanitizedDesc,
       media_url: mediaUrl || "https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80",
       ai_score: 0.01,
-      status: "approved",
-      is_boosted: isBoosted,
+      status: initialStatus,
+      is_boosted: false,
+      // Hanya aktif setelah pembayaran settlement
       upvotes_count: 0,
       extra_meta: {
         judul: sanitizedTitle,
@@ -35171,6 +35175,26 @@ var PostService = class {
         status_barang: "Tersedia"
       }
     });
+  }
+  /**
+   * Mengubah status postingan berbayar pending_payment menjadi postingan reguler gratis
+   */
+  static async publishRegular(postId, userId) {
+    const post2 = await PostRepository.findById(postId);
+    if (!post2) {
+      throw new Error("Postingan tidak ditemukan");
+    }
+    if (post2.user_id !== userId) {
+      throw new Error("Anda tidak memiliki akses untuk mengubah postingan ini");
+    }
+    const updated = await PostRepository.update(postId, {
+      status: "approved",
+      is_boosted: false
+    });
+    if (!updated) {
+      throw new Error("Gagal memperbarui status postingan");
+    }
+    return updated;
   }
   /**
    * Membuat laporan barang hilang / ditemukan (Lost and Found)
@@ -35409,6 +35433,27 @@ var PostController = class {
     }
   }
   /**
+   * POST /api/posts/:id/publish-regular
+   * Mempublikasikan draf pending_payment menjadi postingan biasa tanpa biaya
+   */
+  static async publishRegular(c) {
+    try {
+      const user = c.get("user");
+      if (!user) {
+        return c.json({ success: false, error: "Otentikasi diperlukan" }, 401);
+      }
+      const id = c.req.param("id");
+      const post2 = await PostService.publishRegular(id, user.id);
+      return c.json({
+        success: true,
+        message: "Postingan berhasil diterbitkan sebagai postingan reguler.",
+        data: post2
+      });
+    } catch (err) {
+      return c.json({ success: false, error: err.message || "Gagal menerbitkan postingan" }, 400);
+    }
+  }
+  /**
    * PUT /api/posts/:id/resolve
    * Tandai barang terjual atau laporan selesai
    */
@@ -35528,6 +35573,7 @@ postsRouter.post("/preview-moderation", PostController.previewModeration);
 postsRouter.post("/menfess", requireAuth, PostController.createMenfess);
 postsRouter.post("/marketplace", requireAuth, PostController.createMarketplace);
 postsRouter.post("/lost_found", requireAuth, PostController.createLostFound);
+postsRouter.post("/:id/publish-regular", requireAuth, PostController.publishRegular);
 postsRouter.put("/:id/resolve", requireAuth, PostController.resolvePost);
 postsRouter.delete("/:id", requireAuth, PostController.deletePost);
 postsRouter.post("/:id/vote", requireAuth, PostController.votePost);
@@ -35828,7 +35874,8 @@ var TransactionService = class {
     await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
     if (shouldBoost && transaction.post_id) {
       await PostRepository.update(transaction.post_id, {
-        is_boosted: true
+        is_boosted: true,
+        status: "approved"
       });
     }
     return {
@@ -35865,7 +35912,8 @@ var TransactionService = class {
     await TransactionRepository.updateStatus(orderId, "settlement", "qris_simulated");
     if (transaction.post_id) {
       await PostRepository.update(transaction.post_id, {
-        is_boosted: true
+        is_boosted: true,
+        status: "approved"
       });
     }
     return {

@@ -405,6 +405,23 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
     };
   }
 
+  // 1.4 POST /api/posts/:id/publish-regular
+  if (path.includes('/publish-regular') && method === 'POST') {
+    const postId = path.split('/')[3];
+    const posts = getStoredPosts();
+    const target = posts.find(p => p.id === postId);
+    if (target) {
+      target.status = 'approved';
+      target.is_boosted = false;
+      savePosts(posts);
+    }
+    return {
+      success: true,
+      message: 'Postingan berhasil diterbitkan sebagai postingan reguler.',
+      data: target
+    };
+  }
+
   // 2. POST /api/posts/preview-moderation
   if (path === '/api/posts/preview-moderation' && method === 'POST') {
     const body = options.body ? JSON.parse(options.body) : {};
