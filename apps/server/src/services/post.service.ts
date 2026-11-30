@@ -3,7 +3,7 @@
 // Sesuai SRS FR-001, FR-003, NFR-002, dan SDD 4.3
 // =====================================================================
 
-import type { Comment, Post, PostCategory } from '@menfessin-aja/shared';
+import type { Comment, Post, PostCategory, PostStatus } from '@menfessin-aja/shared';
 import { PostRepository, type PostWithMeta } from '../repositories/post.repository.js';
 import { sanitizeContent } from '../utils/sanitizer.js';
 import { AiModerationService, type ModerationResult } from './ai-moderation.service.js';

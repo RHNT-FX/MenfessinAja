@@ -35442,8 +35442,8 @@ var PostController = class {
       if (!user) {
         return c.json({ success: false, error: "Otentikasi diperlukan" }, 401);
       }
-      const id = c.req.param("id");
-      const post2 = await PostService.publishRegular(id, user.id);
+      const id = c.req.param("id") || "";
+      const post2 = await PostService.publishRegular(id, String(user.id));
       return c.json({
         success: true,
         message: "Postingan berhasil diterbitkan sebagai postingan reguler.",
