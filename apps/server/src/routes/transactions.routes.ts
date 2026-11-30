@@ -12,8 +12,11 @@ export const transactionsRouter = new Hono();
 transactionsRouter.post('/checkout', requireAuth, TransactionController.checkout);
 
 // 2. Webhook Callback Publik dari Midtrans (Mendukung POST notifikasi & GET/POST probe check untuk verifikasi URL dashboard Midtrans)
+// Tangani baik dengan maupun tanpa trailing slash agar tidak terjadi isu redirect 3xx pada MAP Midtrans
 transactionsRouter.get('/webhook', TransactionController.webhookProbe);
 transactionsRouter.post('/webhook', TransactionController.webhook);
+transactionsRouter.get('/webhook/', TransactionController.webhookProbe);
+transactionsRouter.post('/webhook/', TransactionController.webhook);
 
 // 3. Polling Status Pembayaran Transaksi (Wajib Login)
 transactionsRouter.get('/:orderId/status', requireAuth, TransactionController.getStatus);

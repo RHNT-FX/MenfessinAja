@@ -11,6 +11,7 @@ import { authRouter } from './routes/auth.routes.js';
 import { healthRouter } from './routes/health.routes.js';
 import { postsRouter } from './routes/posts.routes.js';
 import { transactionsRouter } from './routes/transactions.routes.js';
+import { TransactionController } from './controllers/transaction.controller.js';
 
 const app = new Hono();
 
@@ -36,6 +37,11 @@ const registerRoutes = (prefix: string) => {
   app.route(`${prefix}/transaction`, transactionsRouter);
   app.route(`${prefix}/transactions`, transactionsRouter);
   app.route(`${prefix}/admin`, adminRouter);
+  // Alias langsung webhook Midtrans untuk kompatibilitas dokumentasi Midtrans & dashboard MAP (dengan & tanpa trailing slash)
+  app.get(`${prefix}/webhook/midtrans`, TransactionController.webhookProbe);
+  app.post(`${prefix}/webhook/midtrans`, TransactionController.webhook);
+  app.get(`${prefix}/webhook/midtrans/`, TransactionController.webhookProbe);
+  app.post(`${prefix}/webhook/midtrans/`, TransactionController.webhook);
 };
 
 registerRoutes('/api');

@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   Mail,
   ShieldCheck,
@@ -23,7 +24,7 @@ const email = ref('student@menfessinaja.ac.id');
 const password = ref('password123');
 const showPassword = ref(false);
 const rememberMe = ref(true);
-const turnstileToken = ref('demo-turnstile-token');
+const turnstileToken = ref('');
 const isSubmitting = ref(false);
 const loginError = ref('');
 
@@ -256,9 +257,21 @@ function setPreset(type: 'member' | 'admin') {
               :disabled="!isFormValid || isSubmitting"
               class="w-full bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold py-3 px-4 rounded-sm transition-all flex items-center justify-center gap-2 shadow-xs disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
             >
-              <span>{{ isSubmitting ? 'Memproses Masuk...' : 'Masuk ke Akun' }}</span>
-              <ArrowRight class="w-3.5 h-3.5" />
+              <Loader2 v-if="isSubmitting || (!turnstileToken && email && password)" class="w-3.5 h-3.5 animate-spin" />
+              <span>
+                {{
+                  isSubmitting
+                    ? 'Memproses Masuk...'
+                    : !turnstileToken
+                    ? 'Menunggu Verifikasi Cloudflare...'
+                    : 'Masuk ke Akun'
+                }}
+              </span>
+              <ArrowRight v-if="turnstileToken && !isSubmitting" class="w-3.5 h-3.5" />
             </button>
+            <p v-if="!turnstileToken && email && password" class="text-[10px] text-ink-muted text-center mt-1.5 flex items-center justify-center gap-1">
+              <span>Selesaikan verifikasi Cloudflare Turnstile di atas untuk melanjutkan.</span>
+            </p>
           </div>
         </form>
 

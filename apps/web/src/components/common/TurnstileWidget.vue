@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Check, Loader2, RefreshCw, ShieldCheck } from 'lucide-vue-next';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = withDefaults(
   defineProps<{
@@ -41,15 +41,47 @@ watch(
   }
 );
 
+let checkInterval: ReturnType<typeof setInterval> | null = null;
+
 onMounted(() => {
-  initTurnstile();
+  if (!renderNativeTurnstile()) {
+    // Tunggu script Cloudflare async memuat jika belum siap di window
+    let attempts = 0;
+    checkInterval = setInterval(() => {
+      attempts++;
+      if (renderNativeTurnstile() || attempts > 25) {
+        if (checkInterval) {
+          clearInterval(checkInterval);
+          checkInterval = null;
+        }
+        if (!widgetId.value && props.autoVerify && !isVerified.value) {
+          triggerOfflineVerification();
+        }
+      }
+    }, 150);
+  }
 });
 
-function initTurnstile() {
-  // Cek jika script Cloudflare Turnstile native tersedia di window
+onBeforeUnmount(() => {
+  if (checkInterval) {
+    clearInterval(checkInterval);
+    checkInterval = null;
+  }
+  if (isNativeTurnstileActive.value && widgetId.value && (window as any).turnstile) {
+    try {
+      (window as any).turnstile.remove(widgetId.value);
+    } catch {
+      // ignore
+    }
+  }
+});
+
+function renderNativeTurnstile(): boolean {
   if (typeof window !== 'undefined' && (window as any).turnstile && containerRef.value) {
+    if (widgetId.value) return true;
     try {
       isNativeTurnstileActive.value = true;
+      isVerifying.value = true;
       widgetId.value = (window as any).turnstile.render(containerRef.value, {
         sitekey: effectiveSiteKey.value,
         callback: (token: string) => {
@@ -59,20 +91,24 @@ function initTurnstile() {
           emit('success', token);
         },
         'error-callback': () => {
-          // Jika gagal / offline, fallback ke simulator interaktif
           isNativeTurnstileActive.value = false;
+          isVerifying.value = false;
+        },
+        'expired-callback': () => {
+          isVerified.value = false;
+          isVerifying.value = false;
+          emit('update:modelValue', '');
+          emit('reset');
         }
       });
-      return;
+      return true;
     } catch {
       isNativeTurnstileActive.value = false;
+      isVerifying.value = false;
+      return false;
     }
   }
-
-  // Jika script native tidak aktif atau dalam mode offline, jalankan simulator
-  if (props.autoVerify && !isVerified.value) {
-    triggerOfflineVerification();
-  }
+  return false;
 }
 
 function handleBoxClick() {

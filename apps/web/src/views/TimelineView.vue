@@ -60,7 +60,7 @@ const teksKonten = ref('');
 const isSuperchatSelected = ref(false);
 const isSubmitting = ref(false);
 const composeResult = ref<{ success: boolean; flagged?: boolean; message: string } | null>(null);
-const turnstileToken = ref('demo-turnstile-token');
+const turnstileToken = ref('');
 
 // Live AI & Privacy Moderation Inspector
 interface AiPreviewData {
@@ -276,6 +276,7 @@ function closeCreateModal() {
   activeCheckout.value = null;
   teksKonten.value = '';
   isSuperchatSelected.value = false;
+  turnstileToken.value = '';
   removeImage();
   composeResult.value = null;
 }
@@ -436,6 +437,15 @@ async function handleVote(post: FeedPost, direction: 'up' | 'down') {
 
 async function handleSubmitPost() {
   if (!teksKonten.value.trim() || isSubmitting.value) return;
+
+  if (!turnstileToken.value) {
+    composeResult.value = {
+      success: false,
+      flagged: false,
+      message: 'Silakan tunggu verifikasi Cloudflare Turnstile selesai sebelum mengirim.'
+    };
+    return;
+  }
 
   isSubmitting.value = true;
   composeResult.value = null;
@@ -1013,11 +1023,19 @@ function formatRelativeTime(dateStr?: string): string {
             <div class="flex items-center gap-3 pt-2">
               <button
                 @click="handleSubmitPost"
-                :disabled="!teksKonten.trim() || isSubmitting"
-                class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5"
+                :disabled="!teksKonten.trim() || isSubmitting || !turnstileToken"
+                class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
               >
-                <Loader2 v-if="isSubmitting" class="w-3.5 h-3.5 animate-spin" />
-                <span>{{ isSubmitting ? 'Mengevaluasi AI...' : 'Kirim Menfess' }}</span>
+                <Loader2 v-if="isSubmitting || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
+                <span>
+                  {{
+                    isSubmitting
+                      ? 'Mengevaluasi AI...'
+                      : !turnstileToken && teksKonten.trim()
+                      ? 'Menunggu Cloudflare...'
+                      : 'Kirim Menfess'
+                  }}
+                </span>
               </button>
               <button
                 @click="isCreateOpen = false"

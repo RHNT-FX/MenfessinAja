@@ -37,7 +37,7 @@ const formLokasi = ref('');
 const formWaktu = ref('');
 const formCiri = ref('');
 const formWa = ref('');
-const turnstileToken = ref('demo-turnstile-token');
+const turnstileToken = ref('');
 const isSubmitting = ref(false);
 const isSubmitted = ref(false);
 const formError = ref('');
@@ -70,7 +70,7 @@ const formWaError = computed(() => {
 });
 
 const isFormValid = computed(() => {
-  return !formNamaBarangError.value && !formLokasiError.value && !formCiriError.value && !formWaError.value;
+  return !formNamaBarangError.value && !formLokasiError.value && !formCiriError.value && !formWaError.value && Boolean(turnstileToken.value);
 });
 
 // WebP image compression state (SRS 1.3.3 & NFR-001)
@@ -546,8 +546,16 @@ async function handleResolve(item: LostFoundItem) {
               :disabled="isSubmitting || !isFormValid"
               class="w-full bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-semibold py-2.5 px-4 rounded-sm transition-all flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
             >
-              <Loader2 v-if="isSubmitting" class="w-3.5 h-3.5 animate-spin" />
-              <span>Publikasikan Laporan</span>
+              <Loader2 v-if="isSubmitting || !turnstileToken" class="w-3.5 h-3.5 animate-spin" />
+              <span>
+                {{
+                  isSubmitting
+                    ? 'Memproses Laporan...'
+                    : !turnstileToken
+                    ? 'Menunggu Verifikasi Cloudflare...'
+                    : 'Publikasikan Laporan'
+                }}
+              </span>
             </button>
           </form>
         </div>
