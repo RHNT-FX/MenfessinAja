@@ -35121,6 +35121,19 @@ var PostService = class {
     };
   }
   /**
+   * Menghapus postingan oleh pemiliknya atau admin
+   */
+  static async deletePost(postId, userId, role) {
+    const post2 = await PostRepository.findById(postId);
+    if (!post2) {
+      throw new Error("Postingan tidak ditemukan");
+    }
+    if (post2.user_id !== userId && role !== "admin") {
+      throw new Error("Anda tidak memiliki izin untuk menghapus postingan ini");
+    }
+    return PostRepository.delete(postId);
+  }
+  /**
    * Mengambil linimasa menfess approved
    */
   static async getPosts(options) {
@@ -35479,6 +35492,29 @@ var PostController = class {
       return c.json({ success: false, error: err.message || "Gagal menambahkan komentar" }, 500);
     }
   }
+  /**
+   * DELETE /api/posts/:id
+   * Menghapus postingan oleh pembuatnya atau admin
+   */
+  static async deletePost(c) {
+    try {
+      const user = c.get("user");
+      const postId = c.req.param("id");
+      if (!user) {
+        return c.json({ success: false, error: "Otentikasi diperlukan" }, 401);
+      }
+      if (!postId) {
+        return c.json({ success: false, error: "ID postingan wajib disertakan" }, 400);
+      }
+      await PostService.deletePost(postId, user.id, user.role);
+      return c.json({
+        success: true,
+        message: "Postingan berhasil dihapus"
+      });
+    } catch (err) {
+      return c.json({ success: false, error: err.message || "Gagal menghapus postingan" }, 400);
+    }
+  }
 };
 
 // src/routes/posts.routes.ts
@@ -35489,6 +35525,7 @@ postsRouter.post("/menfess", requireAuth, PostController.createMenfess);
 postsRouter.post("/marketplace", requireAuth, PostController.createMarketplace);
 postsRouter.post("/lost_found", requireAuth, PostController.createLostFound);
 postsRouter.put("/:id/resolve", requireAuth, PostController.resolvePost);
+postsRouter.delete("/:id", requireAuth, PostController.deletePost);
 postsRouter.post("/:id/vote", requireAuth, PostController.votePost);
 postsRouter.get("/:id/comments", PostController.getComments);
 postsRouter.post("/:id/comments", requireAuth, PostController.createComment);

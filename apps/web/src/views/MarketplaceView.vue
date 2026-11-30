@@ -5,13 +5,17 @@ import { apiFetch } from '@/utils/api';
 import { compressImageToWebp } from '@/utils/imageCompressor';
 import {
   ArrowRight,
+  CheckCircle2,
   Flag,
   Image as ImageIcon,
   Loader2,
   Plus,
+  QrCode,
   Search,
   Sparkles,
-  X
+  Trash2,
+  X,
+  Zap
 } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -54,6 +58,154 @@ const formWa = ref('');
 const formDesc = ref('');
 const isBoostedSelected = ref(false);
 const formError = ref('');
+
+interface BoostCheckoutState {
+  orderId: string;
+  token: string;
+  grossAmount: number;
+  status: 'pending' | 'settlement';
+  postId: string;
+}
+
+const activeBoostCheckout = ref<BoostCheckoutState | null>(null);
+const isPayingBoost = ref(false);
+const isOpeningBoostQris = ref(false);
+let boostPollInterval: ReturnType<typeof setInterval> | null = null;
+
+function stopBoostPolling() {
+  if (boostPollInterval) {
+    clearInterval(boostPollInterval);
+    boostPollInterval = null;
+  }
+}
+
+function startBoostPolling(orderId: string, postId: string) {
+  stopBoostPolling();
+  boostPollInterval = setInterval(async () => {
+    try {
+      const res = await apiFetch(`/api/transactions/${orderId}/status`);
+      if (res.success && res.data?.transaction?.status_pembayaran === 'settlement') {
+        if (activeBoostCheckout.value) {
+          activeBoostCheckout.value.status = 'settlement';
+        }
+        const targetProd = products.value.find((p) => p.id === postId);
+        if (targetProd) {
+          targetProd.is_boosted = true;
+        }
+        stopBoostPolling();
+      }
+    } catch {
+      // Abaikan error polling berkala
+    }
+  }, 2500);
+}
+
+async function triggerBoostSnapPay(tokenToUse?: string) {
+  const token = tokenToUse || activeBoostCheckout.value?.token;
+  if (!token || typeof window === 'undefined') return;
+
+  isOpeningBoostQris.value = true;
+  try {
+    if (!(window as any).snap) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://app.midtrans.com/snap/snap.js';
+        script.setAttribute('data-client-key', 'Mid-client-liqJ1AQJ0QVsffcR');
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+      });
+    }
+
+    if ((window as any).snap && token) {
+      (window as any).snap.pay(token, {
+        onSuccess: () => {
+          if (activeBoostCheckout.value) activeBoostCheckout.value.status = 'settlement';
+          const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
+          if (targetProd) targetProd.is_boosted = true;
+          stopBoostPolling();
+        },
+        onPending: () => {
+          if (activeBoostCheckout.value) activeBoostCheckout.value.status = 'pending';
+        },
+        onError: (err: any) => {
+          console.warn('[Midtrans] Error payment:', err);
+        },
+        onClose: () => {
+          console.log('[Midtrans] Snap popup ditutup');
+        }
+      });
+    }
+  } catch (err: any) {
+    console.warn('[Midtrans] Gagal membuka Snap:', err);
+  } finally {
+    isOpeningBoostQris.value = false;
+  }
+}
+
+async function handleSimulateBoostPayment() {
+  if (!activeBoostCheckout.value) return;
+  isPayingBoost.value = true;
+  try {
+    const res = await apiFetch(`/api/transactions/${activeBoostCheckout.value.orderId}/simulate`, {
+      method: 'POST'
+    });
+    if (res.success) {
+      activeBoostCheckout.value.status = 'settlement';
+      const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
+      if (targetProd) {
+        targetProd.is_boosted = true;
+      }
+      stopBoostPolling();
+      setTimeout(() => {
+        closeCreateModal();
+      }, 1500);
+    }
+  } catch (err: any) {
+    alert(err.message || 'Gagal simulasi pembayaran');
+  } finally {
+    isPayingBoost.value = false;
+  }
+}
+
+function handleKeepAsNormalListing() {
+  stopBoostPolling();
+  const wasId = activeBoostCheckout.value?.postId;
+  closeCreateModal();
+  if (wasId) {
+    alert('Barang Anda tetap dipasang sebagai listing biasa (tanpa disematkan di posisi teratas).');
+  }
+}
+
+async function handleCancelAndDeleteListing() {
+  if (!activeBoostCheckout.value?.postId) {
+    closeCreateModal();
+    return;
+  }
+  const postId = activeBoostCheckout.value.postId;
+  stopBoostPolling();
+  try {
+    await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
+    products.value = products.value.filter((p) => p.id !== postId);
+  } catch (e) {
+    console.warn('Gagal menghapus postingan barang:', e);
+  }
+  closeCreateModal();
+  alert('Pemasangan iklan telah dibatalkan dan dihapus.');
+}
+
+function closeCreateModal() {
+  stopBoostPolling();
+  isCreateOpen.value = false;
+  activeBoostCheckout.value = null;
+  formTitle.value = '';
+  formPrice.value = '';
+  formDesc.value = '';
+  formLocation.value = '';
+  formWa.value = '';
+  isBoostedSelected.value = false;
+  removeImage();
+}
 
 // Form Validations
 const formWaError = computed(() => {
@@ -202,9 +354,8 @@ async function handleCreateProduct() {
       };
       products.value.unshift(newItem);
       selectedProduct.value = newItem;
-      isCreateOpen.value = false;
 
-      // Jika memilih Boost Listing, munculkan pop-up Snap QRIS Midtrans
+      // Jika memilih Boost Listing, lakukan checkout Snap QRIS dan tampilkan modal pembayaran
       if (isBoostedSelected.value && res.data?.id) {
         try {
           const checkoutRes = await apiFetch('/api/transactions/checkout', {
@@ -217,34 +368,24 @@ async function handleCreateProduct() {
           });
 
           if (checkoutRes.success && checkoutRes.data?.token) {
-            if (typeof window !== 'undefined' && (window as any).snap && !checkoutRes.data.isMock) {
-              (window as any).snap.pay(checkoutRes.data.token, {
-                onSuccess: () => {
-                  newItem.is_boosted = true;
-                  alert('Pembayaran Boost Listing berhasil! Barang Anda disematkan di posisi teratas.');
-                },
-                onPending: () => {
-                  alert('Menunggu pembayaran QRIS selesai...');
-                },
-                onError: () => {
-                  alert('Pembayaran QRIS dibatalkan atau gagal.');
-                }
-              });
-            }
+            activeBoostCheckout.value = {
+              orderId: checkoutRes.data.orderId,
+              token: checkoutRes.data.token,
+              grossAmount: checkoutRes.data.grossAmount || 5000,
+              status: 'pending',
+              postId: res.data.id
+            };
+
+            startBoostPolling(checkoutRes.data.orderId, res.data.id);
+            await triggerBoostSnapPay(checkoutRes.data.token);
+            return;
           }
         } catch (checkoutErr: any) {
           console.warn('[Marketplace] Boost checkout notice:', checkoutErr);
         }
       }
 
-      // Reset form
-      formTitle.value = '';
-      formPrice.value = '';
-      formDesc.value = '';
-      formLocation.value = '';
-      formWa.value = '';
-      isBoostedSelected.value = false;
-      removeImage();
+      closeCreateModal();
     }
   } catch (err: any) {
     alert(err.message || 'Gagal memasang barang');
@@ -512,7 +653,7 @@ function formatRupiah(num: number) {
     >
       <div class="bg-canvas border border-border w-full max-w-lg p-6 sm:p-8 rounded-sm shadow-2xl relative my-8">
         <button
-          @click="isCreateOpen = false"
+          @click="closeCreateModal"
           class="absolute top-5 right-5 text-ink-muted hover:text-ink p-1 transition-colors"
         >
           <X class="w-5 h-5" />
@@ -520,10 +661,119 @@ function formatRupiah(num: number) {
 
         <div class="mb-4">
           <div class="text-[10px] font-bold text-ink-muted uppercase tracking-wider">PASAR KAMPUS</div>
-          <h2 class="font-serif text-2xl text-ink font-normal mt-0.5">Pasang Iklan Barang</h2>
+          <h2 class="font-serif text-2xl text-ink font-normal mt-0.5">
+            {{ activeBoostCheckout ? 'Pembayaran Boost Listing' : 'Pasang Iklan Barang' }}
+          </h2>
         </div>
 
-        <form @submit.prevent="handleCreateProduct" class="space-y-3.5 text-xs">
+        <!-- TAMPILAN PEMBAYARAN BOOST JIKA SEDANG CHECKOUT -->
+        <div v-if="activeBoostCheckout" class="space-y-4 text-xs">
+          <div class="p-3.5 bg-primary-soft border border-primary/30 rounded-sm">
+            <div class="flex items-center justify-between text-xs mb-1">
+              <span class="font-bold text-primary flex items-center gap-1.5">
+                <Sparkles class="w-4 h-4" />
+                Boost Listing (Sematkan Teratas)
+              </span>
+              <span
+                class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
+                :class="activeBoostCheckout.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
+              >
+                {{ activeBoostCheckout.status === 'settlement' ? '✓ Lunas' : 'Menunggu Pembayaran' }}
+              </span>
+            </div>
+            <p class="text-[11px] text-ink-muted leading-relaxed">
+              Iklan Anda telah dibuat. Selesaikan pembayaran QRIS Rp5.000 untuk menyematkannya di posisi teratas selama 24 jam.
+            </p>
+          </div>
+
+          <!-- QRIS Display Card -->
+          <div class="bg-surface border border-dashed border-border p-5 rounded-sm text-center">
+            <div class="w-36 h-36 mx-auto bg-canvas border border-border flex flex-col items-center justify-center p-2 rounded-xs shadow-xs relative">
+              <QrCode class="w-24 h-24 text-ink" />
+              <span class="text-[9px] font-bold text-ink tracking-widest mt-1">QRIS STANDAR</span>
+              <div
+                v-if="activeBoostCheckout.status === 'settlement'"
+                class="absolute inset-0 bg-emerald-700/95 text-white flex flex-col items-center justify-center p-2 rounded-xs"
+              >
+                <CheckCircle2 class="w-8 h-8 mb-1" />
+                <span class="text-[10px] font-bold">LUNAS</span>
+              </div>
+            </div>
+
+            <div class="text-[11px] font-mono text-ink-muted mt-2">
+              Order ID: {{ activeBoostCheckout.orderId }} · Total: <strong>Rp5.000</strong>
+            </div>
+            <div class="text-[10px] text-ink-muted mt-1">
+              Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.
+            </div>
+          </div>
+
+          <!-- Actions -->
+          <div v-if="activeBoostCheckout.status === 'pending'" class="space-y-2 pt-1">
+            <button
+              type="button"
+              @click="triggerBoostSnapPay()"
+              :disabled="isOpeningBoostQris"
+              class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+            >
+              <Loader2 v-if="isOpeningBoostQris" class="w-3.5 h-3.5 animate-spin" />
+              <QrCode v-else class="w-3.5 h-3.5" />
+              <span>{{ isOpeningBoostQris ? 'Menghubungkan Midtrans...' : '📱 Buka Pop-up QRIS Midtrans' }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="handleSimulateBoostPayment"
+              :disabled="isPayingBoost"
+              class="w-full py-2 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+              title="Simulasikan pembayaran QRIS sukses untuk pengujian instan"
+            >
+              <Loader2 v-if="isPayingBoost" class="w-3.5 h-3.5 animate-spin" />
+              <Zap v-else class="w-3.5 h-3.5" />
+              <span>{{ isPayingBoost ? 'Memproses Webhook...' : '⚡ Simulasikan Bayar Lunas (Demo)' }}</span>
+            </button>
+
+            <div class="pt-2 border-t border-border space-y-1.5">
+              <div class="text-[10px] text-ink-muted text-center">Batal bayar atau tutup pop-up?</div>
+              <div class="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  @click="handleKeepAsNormalListing"
+                  class="py-1.5 px-2 bg-surface border border-border hover:bg-surface-muted text-ink text-[11px] font-semibold rounded-xs transition-colors text-center"
+                >
+                  Tetap Pasang Biasa
+                </button>
+                <button
+                  type="button"
+                  @click="handleCancelAndDeleteListing"
+                  class="py-1.5 px-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 text-[11px] font-semibold rounded-xs transition-colors text-center flex items-center justify-center gap-1"
+                >
+                  <Trash2 class="w-3 h-3" />
+                  <span>Hapus Iklan</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-else-if="activeBoostCheckout.status === 'settlement'"
+            class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold rounded-xs flex flex-col gap-2"
+          >
+            <div class="flex items-center gap-1.5">
+              <CheckCircle2 class="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>Boost Listing aktif! Iklan barang Anda disematkan di urutan teratas katalog.</span>
+            </div>
+            <button
+              type="button"
+              @click="closeCreateModal"
+              class="w-full py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xs transition-colors"
+            >
+              Selesai & Lihat Katalog
+            </button>
+          </div>
+        </div>
+
+        <form v-else @submit.prevent="handleCreateProduct" class="space-y-3.5 text-xs">
           <!-- Alert Banner jika ada error validasi -->
           <div v-if="formError" class="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-sm">
             {{ formError }}
@@ -676,7 +926,7 @@ function formatRupiah(num: number) {
             </button>
             <button
               type="button"
-              @click="isCreateOpen = false"
+              @click="closeCreateModal"
               class="bg-surface border border-border text-ink px-4 py-2.5 rounded-sm hover:bg-surface-muted transition-colors"
             >
               Batal

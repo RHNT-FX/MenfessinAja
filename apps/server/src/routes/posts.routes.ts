@@ -26,6 +26,9 @@ postsRouter.post('/lost_found', requireAuth, PostController.createLostFound);
 // Tandai selesai / terjual (resolve)
 postsRouter.put('/:id/resolve', requireAuth, PostController.resolvePost);
 
+// Hapus postingan (oleh pemilik atau admin)
+postsRouter.delete('/:id', requireAuth, PostController.deletePost);
+
 // Vote postingan (wajib login)
 postsRouter.post('/:id/vote', requireAuth, PostController.votePost);
 

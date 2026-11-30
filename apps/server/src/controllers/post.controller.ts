@@ -305,4 +305,28 @@ export class PostController {
       return c.json({ success: false, error: err.message || 'Gagal menambahkan komentar' }, 500);
     }
   }
+
+  /**
+   * DELETE /api/posts/:id
+   * Menghapus postingan oleh pembuatnya atau admin
+   */
+  static async deletePost(c: Context) {
+    try {
+      const user = c.get('user');
+      const postId = c.req.param('id');
+      if (!user) {
+        return c.json({ success: false, error: 'Otentikasi diperlukan' }, 401);
+      }
+      if (!postId) {
+        return c.json({ success: false, error: 'ID postingan wajib disertakan' }, 400);
+      }
+      await PostService.deletePost(postId, user.id, user.role);
+      return c.json({
+        success: true,
+        message: 'Postingan berhasil dihapus'
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal menghapus postingan' }, 400);
+    }
+  }
 }

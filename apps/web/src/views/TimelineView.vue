@@ -15,6 +15,7 @@ import {
   QrCode,
   Send,
   Sparkles,
+  Trash2,
   Wand2,
   X,
   Zap
@@ -145,78 +146,76 @@ interface CheckoutState {
 const activeCheckout = ref<CheckoutState | null>(null);
 const isPaying = ref(false);
 const isOpeningQris = ref(false);
+let pollInterval: ReturnType<typeof setInterval> | null = null;
 
-async function openSuperchatQris() {
-  isSuperchatSelected.value = true;
-  isOpeningQris.value = true;
-  try {
-    let token = activeCheckout.value?.token;
-
-    if (!token) {
-      const checkoutRes = await apiFetch('/api/transactions/checkout', {
-        method: 'POST',
-        body: JSON.stringify({
-          post_id: '10000000-0000-0000-0000-000000000001',
-          feature_type: 'superchat',
-          gross_amount: 5000
-        })
-      });
-
-      if (checkoutRes && checkoutRes.data) {
-        token = checkoutRes.data.token || checkoutRes.data.snapToken;
-        activeCheckout.value = {
-          orderId: checkoutRes.data.orderId || ('ORDER-SUPERCHAT-' + Date.now()),
-          token: token || '',
-          redirectUrl: checkoutRes.data.redirectUrl || '#',
-          grossAmount: checkoutRes.data.grossAmount || 5000,
-          status: 'pending',
-          postId: '10000000-0000-0000-0000-000000000001'
-        };
-      }
-    }
-
-    if (typeof window !== 'undefined') {
-      if (!(window as any).snap) {
-        await new Promise((resolve, reject) => {
-          const script = document.createElement('script');
-          script.src = 'https://app.midtrans.com/snap/snap.js';
-          script.setAttribute('data-client-key', 'Mid-client-liqJ1AQJ0QVsffcR');
-          script.onload = resolve;
-          script.onerror = reject;
-          document.head.appendChild(script);
-        });
-      }
-
-      if ((window as any).snap && token) {
-        (window as any).snap.pay(token, {
-          onSuccess: () => {
-            if (activeCheckout.value) activeCheckout.value.status = 'settlement';
-            alert('Pembayaran Berhasil! Postingan Anda otomatis menjadi Superchat / Pinned.');
-          },
-          onPending: () => {
-            if (activeCheckout.value) activeCheckout.value.status = 'pending';
-          },
-          onError: (err: any) => {
-            console.warn('[Midtrans] Error payment:', err);
-          },
-          onClose: () => {
-            console.log('[Midtrans] Pop-up ditutup oleh pengguna');
-          }
-        });
-      }
-    }
-  } catch (err: any) {
-    console.error('Gagal membuka Midtrans Snap:', err);
-    alert('Gagal memuat Snap QRIS: ' + (err.message || 'Koneksi error'));
-  } finally {
-    isOpeningQris.value = false;
+function stopStatusPolling() {
+  if (pollInterval) {
+    clearInterval(pollInterval);
+    pollInterval = null;
   }
 }
 
-async function handleToggleSuperchat() {
-  isSuperchatSelected.value = !isSuperchatSelected.value;
-  if (isSuperchatSelected.value) {
-    await openSuperchatQris();
+function startStatusPolling(orderId: string, postId: string) {
+  stopStatusPolling();
+  pollInterval = setInterval(async () => {
+    try {
+      const res = await apiFetch(`/api/transactions/${orderId}/status`);
+      if (res.success && res.data?.transaction?.status_pembayaran === 'settlement') {
+        if (activeCheckout.value) {
+          activeCheckout.value.status = 'settlement';
+        }
+        const targetPost = posts.value.find((p) => p.id === postId);
+        if (targetPost) {
+          targetPost.is_boosted = true;
+        }
+        stopStatusPolling();
+      }
+    } catch {
+      // Abaikan error polling berkala
+    }
+  }, 2500);
+}
+
+async function triggerSnapPay(tokenToUse?: string) {
+  const token = tokenToUse || activeCheckout.value?.token;
+  if (!token || typeof window === 'undefined') return;
+
+  isOpeningQris.value = true;
+  try {
+    if (!(window as any).snap) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://app.midtrans.com/snap/snap.js';
+        script.setAttribute('data-client-key', 'Mid-client-liqJ1AQJ0QVsffcR');
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+      });
+    }
+
+    if ((window as any).snap && token) {
+      (window as any).snap.pay(token, {
+        onSuccess: () => {
+          if (activeCheckout.value) activeCheckout.value.status = 'settlement';
+          const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
+          if (targetPost) targetPost.is_boosted = true;
+          stopStatusPolling();
+        },
+        onPending: () => {
+          if (activeCheckout.value) activeCheckout.value.status = 'pending';
+        },
+        onError: (err: any) => {
+          console.warn('[Midtrans] Error payment:', err);
+        },
+        onClose: () => {
+          console.log('[Midtrans] Pop-up ditutup oleh pengguna');
+        }
+      });
+    }
+  } catch (err: any) {
+    console.warn('[Midtrans] Gagal membuka Snap:', err);
+  } finally {
+    isOpeningQris.value = false;
   }
 }
 
@@ -229,16 +228,13 @@ async function handleSimulatePayment() {
     });
     if (res.success) {
       activeCheckout.value.status = 'settlement';
-      // Tandai postingan sebagai boosted di linimasa
       const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
       if (targetPost) {
         targetPost.is_boosted = true;
       }
+      stopStatusPolling();
       setTimeout(() => {
-        isCreateOpen.value = false;
-        activeCheckout.value = null;
-        teksKonten.value = '';
-        removeImage();
+        closeCreateModal();
       }, 1500);
     }
   } catch (err: any) {
@@ -246,6 +242,42 @@ async function handleSimulatePayment() {
   } finally {
     isPaying.value = false;
   }
+}
+
+function handleKeepAsNormalPost() {
+  stopStatusPolling();
+  const wasId = activeCheckout.value?.postId;
+  closeCreateModal();
+  if (wasId) {
+    alert('Kiriman Anda tetap diterbitkan sebagai Menfess biasa (tanpa disematkan).');
+  }
+}
+
+async function handleCancelAndDeletePost() {
+  if (!activeCheckout.value?.postId) {
+    closeCreateModal();
+    return;
+  }
+  const postId = activeCheckout.value.postId;
+  stopStatusPolling();
+  try {
+    await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
+    posts.value = posts.value.filter((p) => p.id !== postId);
+  } catch (e) {
+    console.warn('Gagal menghapus postingan:', e);
+  }
+  closeCreateModal();
+  alert('Kiriman Menfess Anda telah dibatalkan dan dihapus.');
+}
+
+function closeCreateModal() {
+  stopStatusPolling();
+  isCreateOpen.value = false;
+  activeCheckout.value = null;
+  teksKonten.value = '';
+  isSuperchatSelected.value = false;
+  removeImage();
+  composeResult.value = null;
 }
 
 // WebP image compression state (SRS 1.3.3 & NFR-001)
@@ -464,21 +496,17 @@ async function handleSubmitPost() {
               postId: res.data.id
             };
 
+            // Mulai polling verifikasi webhook otomatis
+            startStatusPolling(checkoutRes.data.orderId, res.data.id);
+
             composeResult.value = {
               success: true,
               flagged: false,
               message: 'Menfess terbit! Selesaikan pembayaran QRIS di samping untuk menyematkan ke urutan teratas.'
             };
 
-            if (typeof window !== 'undefined' && (window as any).snap && !checkoutRes.data.isMock) {
-              (window as any).snap.pay(checkoutRes.data.token, {
-                onSuccess: () => {
-                  if (activeCheckout.value) activeCheckout.value.status = 'settlement';
-                  const p = posts.value.find((item) => item.id === res.data.id);
-                  if (p) p.is_boosted = true;
-                }
-              });
-            }
+            // Munculkan pop-up Snap secara halus
+            await triggerSnapPay(checkoutRes.data.token);
             return;
           }
         } catch (checkoutErr: any) {
@@ -493,10 +521,7 @@ async function handleSubmitPost() {
       };
 
       setTimeout(() => {
-        isCreateOpen.value = false;
-        teksKonten.value = '';
-        removeImage();
-        composeResult.value = null;
+        closeCreateModal();
       }, 1800);
     }
   } catch (err: any) {
@@ -936,24 +961,17 @@ function formatRelativeTime(dateStr?: string): string {
             >
               <input
                 type="checkbox"
-                :checked="isSuperchatSelected"
-                @change="handleToggleSuperchat"
+                v-model="isSuperchatSelected"
                 class="accent-primary mt-1 w-4 h-4 cursor-pointer"
               />
               <div class="text-xs flex-1">
                 <div class="font-bold text-primary flex items-center justify-between">
                   <span class="flex items-center gap-1.5">
                     <Sparkles class="w-3.5 h-3.5" />
-                    Pakai Superchat / Pinned Post (Rp5.000)
+                    Pakai Superchat / Pinned Post (+Rp5.000)
                   </span>
                   <span
-                    v-if="isOpeningQris"
-                    class="text-[10px] bg-amber-500 text-white px-2 py-0.5 rounded-xs flex items-center gap-1 font-bold"
-                  >
-                    <Loader2 class="w-3 h-3 animate-spin" /> Membuka Snap...
-                  </span>
-                  <span
-                    v-else-if="activeCheckout?.status === 'settlement'"
+                    v-if="activeCheckout?.status === 'settlement'"
                     class="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-xs font-bold"
                   >
                     ✓ LUNAS
@@ -962,11 +980,11 @@ function formatRelativeTime(dateStr?: string): string {
                     v-else-if="isSuperchatSelected"
                     class="text-[10px] bg-primary text-white px-2 py-0.5 rounded-xs font-bold"
                   >
-                    QRIS Aktif
+                    Dipilih (+Rp5.000)
                   </span>
                 </div>
                 <div class="text-ink-muted text-[11px] mt-0.5 leading-normal">
-                  Disematkan di urutan teratas feed 24 jam. <b>Centang untuk langsung memunculkan pop-up QRIS Midtrans</b>.
+                  Disematkan di urutan teratas feed selama 24 jam. Pembayaran QRIS Midtrans diproses saat tombol Kirim ditekan.
                 </div>
               </div>
             </label>
@@ -1021,15 +1039,19 @@ function formatRelativeTime(dateStr?: string): string {
                       ? 'bg-emerald-100 text-emerald-800'
                       : activeCheckout
                       ? 'bg-amber-100 text-amber-900'
-                      : 'bg-badge-superchatBg text-badge-superchatText'
+                      : isSuperchatSelected
+                      ? 'bg-primary-soft text-primary font-bold'
+                      : 'bg-canvas text-ink-muted border border-border'
                   ]"
                 >
                   {{
                     activeCheckout?.status === 'settlement'
-                      ? 'Lunas (Settlement)'
+                      ? '✓ Lunas (Settlement)'
                       : activeCheckout
                       ? 'Menunggu Pembayaran'
-                      : 'Midtrans QRIS Snap'
+                      : isSuperchatSelected
+                      ? 'Superchat Dipilih'
+                      : 'Menfess Standar'
                   }}
                 </span>
                 <span v-if="activeCheckout" class="font-mono text-[9px] text-ink-muted truncate max-w-[140px]">
@@ -1038,90 +1060,136 @@ function formatRelativeTime(dateStr?: string): string {
               </div>
 
               <h3 class="font-serif text-xl text-ink font-normal mb-1">
-                Sematkan ceritamu.
+                {{ isSuperchatSelected || activeCheckout ? 'Sematkan ceritamu.' : 'Linimasa kampus.' }}
               </h3>
               <p class="text-[11px] text-ink-muted leading-relaxed mb-4">
-                Superchat / Pinned Post. Tampil di urutan teratas linimasa selama 24 jam.
+                {{
+                  isSuperchatSelected || activeCheckout
+                    ? 'Superchat / Pinned Post. Tampil di urutan teratas linimasa selama 24 jam.'
+                    : 'Kiriman reguler tampil di feed linimasa secara anonim dan bebas biaya.'
+                }}
               </p>
 
               <div class="flex items-baseline justify-between border-t border-border pt-3 mb-4">
                 <span class="text-xs text-ink-muted">Total Pembayaran</span>
                 <span class="text-xl font-bold text-ink">
-                  Rp{{ (activeCheckout?.grossAmount || 5000).toLocaleString('id-ID') }}
+                  Rp{{ (activeCheckout?.grossAmount || (isSuperchatSelected ? 5000 : 0)).toLocaleString('id-ID') }}
                 </span>
               </div>
 
               <!-- QRIS Display Box -->
-              <div class="bg-canvas border border-dashed border-border p-5 rounded-sm text-center">
+              <div class="bg-canvas border border-dashed border-border p-4 rounded-sm text-center">
                 <div class="text-[11px] font-semibold text-ink-muted mb-2">
-                  QRIS Dinamis · Midtrans Snap
+                  {{ activeCheckout ? 'QRIS Dinamis · Midtrans Snap' : 'Pratinjau QRIS Midtrans' }}
                 </div>
                 <div class="w-36 h-36 mx-auto bg-surface border border-border flex flex-col items-center justify-center p-2 rounded-xs shadow-xs relative">
-                  <QrCode class="w-24 h-24 text-ink" />
+                  <QrCode class="w-24 h-24" :class="isSuperchatSelected || activeCheckout ? 'text-ink' : 'text-ink-muted/40'" />
                   <span class="text-[9px] font-bold text-ink tracking-widest mt-1">QRIS STANDAR</span>
                   <div
                     v-if="activeCheckout?.status === 'settlement'"
-                    class="absolute inset-0 bg-emerald-700/90 text-white flex flex-col items-center justify-center p-2 rounded-xs"
+                    class="absolute inset-0 bg-emerald-700/95 text-white flex flex-col items-center justify-center p-2 rounded-xs"
                   >
                     <CheckCircle2 class="w-8 h-8 mb-1" />
                     <span class="text-[10px] font-bold">LUNAS</span>
                   </div>
                 </div>
+
                 <div class="text-[10px] text-ink-muted mt-2.5">
-                  {{
-                    activeCheckout?.status === 'settlement'
-                      ? 'Pembayaran berhasil diverifikasi via Webhook Midtrans.'
-                      : 'Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.'
-                  }}
+                  <template v-if="activeCheckout?.status === 'settlement'">
+                    Pembayaran berhasil diverifikasi via Webhook Midtrans.
+                  </template>
+                  <template v-else-if="activeCheckout">
+                    Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.
+                  </template>
+                  <template v-else-if="isSuperchatSelected">
+                    QRIS akan aktif saat Anda menekan tombol "Kirim Menfess".
+                  </template>
+                  <template v-else>
+                    Centang "Pakai Superchat" jika ingin disematkan di teratas.
+                  </template>
                 </div>
               </div>
 
-              <!-- Tombol Buka Pop-up QRIS Midtrans Langsung -->
-              <div class="mt-3">
+              <!-- Action Buttons when activeCheckout exists -->
+              <div v-if="activeCheckout && activeCheckout.status === 'pending'" class="mt-3 space-y-2">
+                <!-- Tombol Buka Pop-up QRIS Midtrans Langsung -->
                 <button
                   type="button"
-                  @click="openSuperchatQris"
+                  @click="triggerSnapPay()"
                   :disabled="isOpeningQris"
-                  class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 mb-2"
+                  class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
                 >
                   <Loader2 v-if="isOpeningQris" class="w-3.5 h-3.5 animate-spin" />
                   <QrCode v-else class="w-3.5 h-3.5" />
-                  <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : '⚡ Buka Pop-up QRIS Midtrans' }}</span>
+                  <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : '📱 Buka Pop-up QRIS Midtrans' }}</span>
                 </button>
-              </div>
 
-              <!-- Tombol Simulasi Bayar Offline / Live Presentation -->
-              <div v-if="activeCheckout && activeCheckout.status === 'pending'">
+                <!-- Tombol Simulasi Bayar Offline / Live Presentation -->
                 <button
                   type="button"
                   @click="handleSimulatePayment"
                   :disabled="isPaying"
                   class="w-full py-2 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                  title="Simulasikan pembayaran QRIS sukses untuk demo presentasi"
+                  title="Simulasikan pembayaran QRIS sukses untuk pengujian instan"
                 >
                   <Loader2 v-if="isPaying" class="w-3.5 h-3.5 animate-spin" />
                   <Zap v-else class="w-3.5 h-3.5" />
-                  <span>{{ isPaying ? 'Memproses Webhook...' : 'Simulasikan Bayar Lunas Langsung' }}</span>
+                  <span>{{ isPaying ? 'Memproses Webhook...' : '⚡ Simulasikan Bayar Lunas (Demo)' }}</span>
                 </button>
+
+                <!-- Cancel / Keep as regular post options -->
+                <div class="pt-2 border-t border-border space-y-1.5">
+                  <div class="text-[10px] text-ink-muted text-center">Batal bayar atau tutup pop-up?</div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      @click="handleKeepAsNormalPost"
+                      class="py-1.5 px-2 bg-surface border border-border hover:bg-surface-muted text-ink text-[10px] font-semibold rounded-xs transition-colors text-center"
+                      title="Tetap terbitkan sebagai menfess biasa tanpa disematkan"
+                    >
+                      Tetap Kirim Biasa
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleCancelAndDeletePost"
+                      class="py-1.5 px-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 text-[10px] font-semibold rounded-xs transition-colors text-center flex items-center justify-center gap-1"
+                      title="Batalkan dan hapus kiriman ini dari linimasa"
+                    >
+                      <Trash2 class="w-3 h-3" />
+                      <span>Hapus Kiriman</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div
                 v-else-if="activeCheckout?.status === 'settlement'"
-                class="mt-3 p-2 bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-semibold rounded-xs flex items-center gap-1.5"
+                class="mt-3 p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-semibold rounded-xs flex flex-col gap-2"
               >
-                <CheckCircle2 class="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>Superchat aktif! Postingan disematkan di posisi teratas.</span>
+                <div class="flex items-center gap-1.5">
+                  <CheckCircle2 class="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>Superchat aktif! Postingan disematkan di posisi teratas.</span>
+                </div>
+                <button
+                  type="button"
+                  @click="closeCreateModal"
+                  class="w-full py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xs transition-colors"
+                >
+                  Selesai & Lihat Linimasa
+                </button>
               </div>
             </div>
 
             <div class="mt-4 pt-3 border-t border-border flex items-center justify-between text-xs">
               <span
                 class="px-2 py-0.5 font-semibold text-[10px] rounded-xs"
-                :class="activeCheckout?.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
+                :class="activeCheckout?.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-surface text-ink-muted border border-border'"
               >
-                {{ activeCheckout?.status === 'settlement' ? 'Settlement' : 'Pending' }}
+                {{ activeCheckout?.status === 'settlement' ? 'Settlement' : isSuperchatSelected ? 'Siap Checkout' : 'Reguler' }}
               </span>
-              <span class="text-[11px] text-ink-muted font-mono">24 Jam Pinned</span>
+              <span class="text-[11px] text-ink-muted font-mono">
+                {{ isSuperchatSelected ? '24 Jam Pinned' : 'Feed Standar' }}
+              </span>
             </div>
           </div>
         </div>

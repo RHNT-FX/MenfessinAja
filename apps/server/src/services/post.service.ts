@@ -69,6 +69,20 @@ export class PostService {
   }
 
   /**
+   * Menghapus postingan oleh pemiliknya atau admin
+   */
+  static async deletePost(postId: string, userId: string, role?: string): Promise<boolean> {
+    const post = await PostRepository.findById(postId);
+    if (!post) {
+      throw new Error('Postingan tidak ditemukan');
+    }
+    if (post.user_id !== userId && role !== 'admin') {
+      throw new Error('Anda tidak memiliki izin untuk menghapus postingan ini');
+    }
+    return PostRepository.delete(postId);
+  }
+
+  /**
    * Mengambil linimasa menfess approved
    */
   static async getPosts(options: {
