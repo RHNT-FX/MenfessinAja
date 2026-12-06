@@ -13085,10 +13085,24 @@ var CreateLostFoundSchema = external_exports.object({
 var CreateCommentSchema = external_exports.object({
   isi_komentar: external_exports.string().min(1, "Komentar tidak boleh kosong").max(1e3, "Komentar maksimal 1000 karakter")
 });
+var REPORT_REASON_CATEGORIES = [
+  "doxxing",
+  "ujaran_kebencian",
+  "penipuan_spam",
+  "konten_tidak_pantas",
+  "lainnya"
+];
+var ReportPostSchema = external_exports.object({
+  alasan_kategori: external_exports.enum(REPORT_REASON_CATEGORIES, {
+    errorMap: () => ({ message: "Pilih alasan pelaporan yang valid" })
+  }),
+  detail: external_exports.string().max(500, "Keterangan tambahan maksimal 500 karakter").optional()
+});
 var CheckoutTransactionSchema = external_exports.object({
   post_id: external_exports.string().uuid("ID Postingan tidak valid"),
   feature_type: external_exports.enum(["superchat", "boost_listing"]),
-  gross_amount: external_exports.number().positive()
+  gross_amount: external_exports.number().positive(),
+  duration_days: external_exports.number().int().min(1).max(15).optional()
 });
 var ModeratePostSchema = external_exports.object({
   post_id: external_exports.string().uuid("ID Postingan tidak valid"),
@@ -13109,6 +13123,57 @@ var UnbanUserSchema = external_exports.object({
 var DeletePostSchema = external_exports.object({
   alasan: external_exports.string().optional()
 });
+var SUPERCHAT_PRICE = 5e3;
+var SUPERCHAT_DURATION_DAYS = 1;
+var MARKETPLACE_BOOST_MIN_DAYS = 1;
+var MARKETPLACE_BOOST_MAX_DAYS = 15;
+var MARKETPLACE_BOOST_MIN_PRICE = 1e3;
+var MARKETPLACE_BOOST_MAX_PRICE = 1e4;
+var MINUTE_MS = 60 * 1e3;
+var HOUR_MS = 60 * MINUTE_MS;
+var DAY_MS = 24 * HOUR_MS;
+function clampBoostDays(days, fallback = 1) {
+  const num = typeof days === "number" ? days : Number(days);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(
+    MARKETPLACE_BOOST_MAX_DAYS,
+    Math.max(MARKETPLACE_BOOST_MIN_DAYS, Math.round(num))
+  );
+}
+function calculateMarketplaceBoostPrice(days) {
+  const d = clampBoostDays(days);
+  if (d <= MARKETPLACE_BOOST_MIN_DAYS) return MARKETPLACE_BOOST_MIN_PRICE;
+  if (d >= MARKETPLACE_BOOST_MAX_DAYS) return MARKETPLACE_BOOST_MAX_PRICE;
+  const raw2 = MARKETPLACE_BOOST_MIN_PRICE + (d - MARKETPLACE_BOOST_MIN_DAYS) * (MARKETPLACE_BOOST_MAX_PRICE - MARKETPLACE_BOOST_MIN_PRICE) / (MARKETPLACE_BOOST_MAX_DAYS - MARKETPLACE_BOOST_MIN_DAYS);
+  return Math.round(raw2 / 500) * 500;
+}
+function computeBoostExpiresAt(durationDays, startMs = Date.now()) {
+  const validDays = Math.max(1, Math.round(durationDays));
+  return new Date(startMs + validDays * DAY_MS).toISOString();
+}
+function getEffectiveBoostExpiresMs(post2) {
+  if (!post2 || !post2.is_boosted) return null;
+  const meta = post2.extra_meta || {};
+  const explicitExpires = meta.boost_expires_at;
+  if (typeof explicitExpires === "string" && explicitExpires.trim().length > 0) {
+    const parsed = Date.parse(explicitExpires);
+    if (!Number.isNaN(parsed)) {
+      return parsed;
+    }
+  }
+  const baseIso = typeof meta.boosted_at === "string" && meta.boosted_at.trim().length > 0 ? meta.boosted_at : post2.created_at;
+  if (!baseIso) return null;
+  const baseMs = Date.parse(baseIso);
+  if (Number.isNaN(baseMs)) return null;
+  const durationDays = clampBoostDays(meta.boost_duration_days, 1);
+  return baseMs + durationDays * DAY_MS;
+}
+function isPostBoostActive(post2, nowMs = Date.now()) {
+  if (!post2 || !post2.is_boosted) return false;
+  const expiresMs = getEffectiveBoostExpiresMs(post2);
+  if (expiresMs === null) return false;
+  return expiresMs > nowMs;
+}
 
 // src/repositories/moderation.repository.ts
 var import_node_crypto = __toESM(require("crypto"));
@@ -34020,7 +34085,9 @@ var initialPinnedPost = {
   upvotes_count: 0,
   extra_meta: {
     category_pill: "Info kampus",
-    is_superchat: true
+    is_superchat: true,
+    boost_duration_days: 1,
+    boost_expires_at: computeBoostExpiresAt(1)
   },
   created_at: (/* @__PURE__ */ new Date()).toISOString()
 };
@@ -34059,10 +34126,40 @@ var PostRepository = class {
     return newPost;
   }
   /**
+   * Menonaktifkan status is_boosted pada Superchat (>24 jam) atau Boost Marketplace (>N hari)
+   * yang sudah melewati batas waktu aktif sehingga otomatis kembali menjadi postingan biasa.
+   */
+  static async expireStaleBoosts(nowMs = Date.now()) {
+    let expiredCount = 0;
+    for (const [id, post2] of mockPosts.entries()) {
+      if (post2.is_boosted && !isPostBoostActive(post2, nowMs)) {
+        mockPosts.set(id, { ...post2, is_boosted: false });
+        expiredCount++;
+      }
+    }
+    if (isSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase.from("posts").select("id, is_boosted, created_at, extra_meta").eq("is_boosted", true);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const expiredIds = data.filter((row) => !isPostBoostActive(row, nowMs)).map((row) => String(row.id));
+          if (expiredIds.length > 0) {
+            await supabase.from("posts").update({ is_boosted: false }).in("id", expiredIds);
+            expiredCount += expiredIds.length;
+          }
+        }
+      } catch (err) {
+        console.warn("[PostRepository] Gagal mengevaluasi kedaluwarsa boost di Supabase:", err);
+      }
+    }
+    return expiredCount;
+  }
+  /**
    * Mengambil daftar postingan dengan filter kategori, pagination, & sorting
-   * Urutan: is_boosted (Superchat/Pinned) selalu di atas, lalu created_at DESC
+   * Urutan: is_boosted (Superchat/Pinned yang masih aktif) selalu di atas, lalu created_at DESC
    */
   static async findAll(options = {}) {
+    const nowMs = Date.now();
+    await this.expireStaleBoosts(nowMs);
     const {
       kategori,
       status,
@@ -34091,6 +34188,7 @@ var PostRepository = class {
       if (!error && data) {
         const posts = data.map((item) => ({
           ...item,
+          is_boosted: isPostBoostActive(item, nowMs),
           author_email: item.users?.email,
           author_status: item.users?.status,
           comments_count: item.comments?.[0]?.count || 0,
@@ -34160,13 +34258,25 @@ var PostRepository = class {
    * Mengambil post berdasarkan ID
    */
   static async findById(id) {
+    const nowMs = Date.now();
     if (isSupabaseConfigured) {
       const { data, error } = await supabase.from("posts").select("*").eq("id", id).maybeSingle();
       if (!error && data) {
-        return data;
+        const post2 = data;
+        if (post2.is_boosted && !isPostBoostActive(post2, nowMs)) {
+          await supabase.from("posts").update({ is_boosted: false }).eq("id", id);
+          post2.is_boosted = false;
+        }
+        return post2;
       }
     }
-    return mockPosts.get(id) || null;
+    const memPost = mockPosts.get(id) || null;
+    if (memPost && memPost.is_boosted && !isPostBoostActive(memPost, nowMs)) {
+      const normalized = { ...memPost, is_boosted: false };
+      mockPosts.set(id, normalized);
+      return normalized;
+    }
+    return memPost;
   }
   /**
    * Memperbarui postingan (misal status atau extra_meta)
@@ -34184,7 +34294,11 @@ var PostRepository = class {
     };
     mockPosts.set(id, updatedPost);
     if (isSupabaseConfigured) {
-      await supabase.from("posts").update(updates).eq("id", id);
+      const dbUpdates = {
+        ...updates,
+        ...updates.extra_meta ? { extra_meta: updatedPost.extra_meta } : {}
+      };
+      await supabase.from("posts").update(dbUpdates).eq("id", id);
     }
     return updatedPost;
   }
@@ -34391,14 +34505,21 @@ var UserRepository = class {
 // src/services/admin.service.ts
 var AdminService = class {
   /**
-   * Mengambil antrean postingan berstatus flagged untuk dimoderasi
+   * Mengambil antrean postingan berstatus flagged ATAU yang memiliki laporan pengguna aktif
    */
   static async getFlaggedQueue() {
     const { posts } = await PostRepository.findAll({
-      status: "flagged",
-      limit: 50
+      status: "all",
+      limit: 100
     });
-    return posts;
+    return posts.filter((p) => {
+      if (p.status === "flagged") return true;
+      if (p.status === "rejected") return false;
+      const meta = p.extra_meta || {};
+      if (meta.pending_report_review === true) return true;
+      if (meta.pending_report_review === false) return false;
+      return Number(meta.reports_count || 0) > 0;
+    });
   }
   /**
    * Memantau seluruh postingan biasa (menfess, marketplace, lost & found)
@@ -34497,6 +34618,7 @@ var AdminService = class {
       status: newStatus,
       extra_meta: {
         ...post2.extra_meta || {},
+        pending_report_review: false,
         moderated_by: adminId,
         moderated_at: (/* @__PURE__ */ new Date()).toISOString(),
         moderation_decision: keputusan,
@@ -35113,6 +35235,7 @@ var PostService = class {
       extra_meta: {
         category_pill: categoryPill,
         is_superchat: isSuperchat,
+        ...isSuperchat ? { boost_duration_days: SUPERCHAT_DURATION_DAYS } : {},
         moderation_flags: moderation.flags
       }
     });
@@ -35152,9 +35275,22 @@ var PostService = class {
    * Membuat listing marketplace C2C baru
    */
   static async createMarketplace(input) {
-    const { userId, judul, deskripsi, harga, whatsapp, kondisi = "bekas", lokasi = "Sekitar kampus", mediaUrl, isBoosted = false } = input;
+    const {
+      userId,
+      judul,
+      deskripsi,
+      harga,
+      whatsapp,
+      kondisi = "bekas",
+      kategoriBarang = "Umum",
+      lokasi = "Sekitar kampus",
+      mediaUrl,
+      isBoosted = false,
+      boostDays
+    } = input;
     const sanitizedDesc = sanitizeContent(deskripsi).sanitizedText;
     const sanitizedTitle = sanitizeContent(judul).sanitizedText;
+    const durationDays = clampBoostDays(boostDays, 1);
     const initialStatus = isBoosted ? "pending_payment" : "approved";
     return PostRepository.create({
       user_id: userId,
@@ -35171,8 +35307,13 @@ var PostService = class {
         harga,
         whatsapp,
         kondisi,
+        kategori_barang: kategoriBarang,
         lokasi,
-        status_barang: "Tersedia"
+        status_barang: "Tersedia",
+        ...isBoosted ? {
+          boost_duration_days: durationDays,
+          boost_price: calculateMarketplaceBoostPrice(durationDays)
+        } : {}
       }
     });
   }
@@ -35189,7 +35330,12 @@ var PostService = class {
     }
     const updated = await PostRepository.update(postId, {
       status: "approved",
-      is_boosted: false
+      is_boosted: false,
+      extra_meta: {
+        is_superchat: false,
+        boosted_at: null,
+        boost_expires_at: null
+      }
     });
     if (!updated) {
       throw new Error("Gagal memperbarui status postingan");
@@ -35251,6 +35397,66 @@ var PostService = class {
    */
   static async getComments(postId) {
     return PostRepository.getComments(postId);
+  }
+  /**
+   * Melaporkan postingan oleh pengguna ke antrean moderasi admin
+   */
+  static async reportPost(input) {
+    const { postId, reporterId, reporterEmail, alasanKategori, detail } = input;
+    const post2 = await PostRepository.findById(postId);
+    if (!post2) {
+      throw new Error("Postingan tidak ditemukan");
+    }
+    const reasonLabels = {
+      doxxing: "Doxxing / Data Pribadi",
+      ujaran_kebencian: "Ujaran Kebencian / Kasar",
+      penipuan_spam: "Spam / Indikasi Penipuan",
+      konten_tidak_pantas: "Konten Tidak Pantas",
+      lainnya: "Pelanggaran Pedoman Lainnya"
+    };
+    const meta = post2.extra_meta || {};
+    const reportedByIds = Array.isArray(meta.reported_by_ids) ? meta.reported_by_ids.map(String) : [];
+    if (reportedByIds.includes(reporterId)) {
+      throw new Error("Anda sudah melaporkan kiriman ini sebelumnya.");
+    }
+    const reasonLabel = reasonLabels[alasanKategori] || "Pelanggaran Pedoman";
+    const sanitizedDetail = detail?.trim() ? sanitizeContent(detail.trim()).sanitizedText : void 0;
+    const newReport = {
+      user_id: reporterId,
+      user_email: reporterEmail,
+      reason_category: alasanKategori,
+      reason_label: reasonLabel,
+      ...sanitizedDetail ? { detail: sanitizedDetail } : {},
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const existingReports = Array.isArray(meta.user_reports) ? meta.user_reports : [];
+    const nextReports = [...existingReports, newReport];
+    const nextReportedByIds = [...reportedByIds, reporterId];
+    const nextCount = nextReports.length;
+    const existingFlags = Array.isArray(meta.moderation_flags) ? meta.moderation_flags.map(String) : [];
+    const reportFlag = `Laporan Warga: ${reasonLabel}`;
+    const nextFlags = existingFlags.includes(reportFlag) ? existingFlags : [...existingFlags, reportFlag];
+    const autoFlagged = nextCount >= 3 && post2.status === "approved";
+    const nextStatus = autoFlagged ? "flagged" : post2.status;
+    const updatedPost = await PostRepository.update(postId, {
+      status: nextStatus,
+      extra_meta: {
+        ...meta,
+        reports_count: nextCount,
+        reported_by_ids: nextReportedByIds,
+        user_reports: nextReports,
+        pending_report_review: true,
+        moderation_flags: nextFlags
+      }
+    });
+    if (!updatedPost) {
+      throw new Error("Gagal menyimpan laporan");
+    }
+    return {
+      post: updatedPost,
+      reportsCount: nextCount,
+      autoFlagged
+    };
   }
 };
 
@@ -35387,9 +35593,11 @@ var PostController = class {
         harga: Number(body.harga),
         whatsapp: String(body.whatsapp || "081234567890"),
         kondisi: body.kondisi === "baru" ? "baru" : "bekas",
+        kategoriBarang: body.kategori_barang ? String(body.kategori_barang) : "Umum",
         lokasi: body.lokasi || "Kampus",
         mediaUrl: body.media_url,
-        isBoosted: Boolean(body.is_boosted)
+        isBoosted: Boolean(body.is_boosted),
+        boostDays: body.boost_days !== void 0 ? Number(body.boost_days) : void 0
       });
       return c.json({
         success: true,
@@ -35564,6 +35772,51 @@ var PostController = class {
       return c.json({ success: false, error: err.message || "Gagal menghapus postingan" }, 400);
     }
   }
+  /**
+   * POST /api/posts/:id/report
+   * Melaporkan kiriman menfess, marketplace, atau lost & found ke antrean moderator
+   */
+  static async reportPost(c) {
+    try {
+      const user = c.get("user");
+      if (!user) {
+        return c.json({ success: false, error: "Silakan login terlebih dahulu untuk melaporkan kiriman" }, 401);
+      }
+      const postId = c.req.param("id") || "";
+      if (!postId) {
+        return c.json({ success: false, error: "ID postingan wajib disertakan" }, 400);
+      }
+      const body = await c.req.json().catch(() => ({}));
+      const parseResult = ReportPostSchema.safeParse(body);
+      if (!parseResult.success) {
+        return c.json(
+          {
+            success: false,
+            error: parseResult.error.errors[0]?.message || "Data laporan tidak valid"
+          },
+          400
+        );
+      }
+      const result = await PostService.reportPost({
+        postId,
+        reporterId: String(user.id),
+        reporterEmail: user.email,
+        alasanKategori: parseResult.data.alasan_kategori,
+        detail: parseResult.data.detail
+      });
+      return c.json(
+        {
+          success: true,
+          message: result.autoFlagged ? "Laporan diterima! Kiriman otomatis ditahan sementara untuk ditinjau admin." : "Laporan berhasil dikirim! Tim moderator akan segera meninjau kiriman ini.",
+          data: result
+        },
+        201
+      );
+    } catch (err) {
+      const status = err.message?.includes("tidak ditemukan") ? 404 : 400;
+      return c.json({ success: false, error: err.message || "Gagal mengirim laporan" }, status);
+    }
+  }
 };
 
 // src/routes/posts.routes.ts
@@ -35577,6 +35830,7 @@ postsRouter.post("/:id/publish-regular", requireAuth, PostController.publishRegu
 postsRouter.put("/:id/resolve", requireAuth, PostController.resolvePost);
 postsRouter.delete("/:id", requireAuth, PostController.deletePost);
 postsRouter.post("/:id/vote", requireAuth, PostController.votePost);
+postsRouter.post("/:id/report", requireAuth, PostController.reportPost);
 postsRouter.get("/:id/comments", PostController.getComments);
 postsRouter.post("/:id/comments", requireAuth, PostController.createComment);
 
@@ -35784,22 +36038,71 @@ async function createSnapTransaction(params) {
 // src/services/transaction.service.ts
 var TransactionService = class {
   /**
+   * Mengaktifkan status is_boosted beserta batas waktu aktif (24 jam untuk Superchat,
+   * atau 1-15 hari sesuai pilihan untuk Boost Marketplace).
+   */
+  static async activateBoostForPost(postId) {
+    const post2 = await PostRepository.findById(postId);
+    const durationDays = post2?.kategori === "marketplace" ? clampBoostDays(post2.extra_meta?.boost_duration_days, 1) : SUPERCHAT_DURATION_DAYS;
+    const nowMs = Date.now();
+    const boostedAt = new Date(nowMs).toISOString();
+    const boostExpiresAt = computeBoostExpiresAt(durationDays, nowMs);
+    await PostRepository.update(postId, {
+      is_boosted: true,
+      status: "approved",
+      extra_meta: {
+        boost_duration_days: durationDays,
+        boosted_at: boostedAt,
+        boost_expires_at: boostExpiresAt
+      }
+    });
+    return { durationDays, boostedAt, boostExpiresAt };
+  }
+  /**
    * Menyiapkan transaksi Snap QRIS baru untuk Superchat atau Boost
    */
   static async createCheckout(input) {
     const { userId, userEmail, postId, featureType } = input;
     let targetPostId = postId;
+    let targetPost = null;
     if (postId && !postId.startsWith("temp")) {
       const post2 = await PostRepository.findById(postId);
       if (post2) {
+        targetPost = post2;
         targetPostId = post2.id;
       }
     }
     if (!targetPostId || targetPostId.startsWith("temp")) {
       targetPostId = "10000000-0000-0000-0000-000000000001";
     }
-    const grossAmount = input.grossAmount && input.grossAmount > 0 ? input.grossAmount : 5e3;
-    const itemName = featureType === "superchat" ? "Superchat Pinned Post Menfess (24 Jam)" : "Boost Listing Marketplace (24 Jam)";
+    let durationDays = SUPERCHAT_DURATION_DAYS;
+    let grossAmount = SUPERCHAT_PRICE;
+    let itemName = "Superchat Pinned Post Menfess (24 Jam)";
+    if (featureType === "superchat") {
+      durationDays = SUPERCHAT_DURATION_DAYS;
+      grossAmount = input.grossAmount && input.grossAmount > 0 ? input.grossAmount : SUPERCHAT_PRICE;
+      itemName = "Superchat Pinned Post Menfess (24 Jam)";
+    } else {
+      if (input.durationDays !== void 0) {
+        durationDays = clampBoostDays(input.durationDays, 1);
+        grossAmount = calculateMarketplaceBoostPrice(durationDays);
+        if (targetPost) {
+          await PostRepository.update(targetPost.id, {
+            extra_meta: {
+              boost_duration_days: durationDays,
+              boost_price: grossAmount
+            }
+          });
+        }
+      } else if (targetPost?.extra_meta?.boost_duration_days) {
+        durationDays = clampBoostDays(targetPost.extra_meta.boost_duration_days, 1);
+        grossAmount = calculateMarketplaceBoostPrice(durationDays);
+      } else {
+        durationDays = 1;
+        grossAmount = input.grossAmount && input.grossAmount > 0 ? input.grossAmount : MARKETPLACE_BOOST_MIN_PRICE;
+      }
+      itemName = durationDays === 1 ? "Boost Listing Marketplace (1 Hari / 24 Jam)" : `Boost Listing Marketplace (${durationDays} Hari)`;
+    }
     const orderId = `ORDER-${featureType.toUpperCase()}-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
     const snapResult = await createSnapTransaction({
       orderId,
@@ -35820,6 +36123,7 @@ var TransactionService = class {
       token: snapResult.token,
       redirectUrl: snapResult.redirectUrl,
       grossAmount,
+      durationDays,
       featureType,
       isMock: snapResult.isMock
     };
@@ -35872,17 +36176,17 @@ var TransactionService = class {
       newStatus = "pending";
     }
     await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
+    let activation;
     if (shouldBoost && transaction.post_id) {
-      await PostRepository.update(transaction.post_id, {
-        is_boosted: true,
-        status: "approved"
-      });
+      activation = await this.activateBoostForPost(transaction.post_id);
     }
     return {
       success: true,
       orderId,
       status: newStatus,
       isBoosted: shouldBoost,
+      durationDays: activation?.durationDays,
+      boostExpiresAt: activation?.boostExpiresAt,
       message: `Webhook berhasil diproses. Status: ${newStatus}`
     };
   }
@@ -35895,11 +36199,15 @@ var TransactionService = class {
       return { transaction: null, isBoosted: false };
     }
     let isBoosted = false;
+    let boostExpiresAt;
+    let durationDays;
     if (transaction.post_id) {
       const post2 = await PostRepository.findById(transaction.post_id);
       isBoosted = Boolean(post2?.is_boosted);
+      boostExpiresAt = post2?.extra_meta?.boost_expires_at || null;
+      durationDays = post2?.extra_meta?.boost_duration_days;
     }
-    return { transaction, isBoosted };
+    return { transaction, isBoosted, boostExpiresAt, durationDays };
   }
   /**
    * Simulasi Pembayaran Sukses (Khusus Pengujian Offline & Live Presentation)
@@ -35910,17 +36218,17 @@ var TransactionService = class {
       throw new Error(`Transaksi ${orderId} tidak ditemukan`);
     }
     await TransactionRepository.updateStatus(orderId, "settlement", "qris_simulated");
+    let activation;
     if (transaction.post_id) {
-      await PostRepository.update(transaction.post_id, {
-        is_boosted: true,
-        status: "approved"
-      });
+      activation = await this.activateBoostForPost(transaction.post_id);
     }
     return {
       success: true,
       orderId,
       status: "settlement",
       isBoosted: true,
+      durationDays: activation?.durationDays,
+      boostExpiresAt: activation?.boostExpiresAt,
       message: "Simulasi pembayaran QRIS berhasil! Postingan kini berstatus Pinned/Superchat."
     };
   }
@@ -35941,7 +36249,8 @@ var TransactionController = class {
       const body = await c.req.json();
       const postId = body.post_id;
       const featureType = body.feature_type === "boost_listing" ? "boost_listing" : "superchat";
-      const grossAmount = Number(body.gross_amount) || 5e3;
+      const grossAmount = body.gross_amount !== void 0 ? Number(body.gross_amount) : void 0;
+      const durationDays = body.duration_days !== void 0 ? Number(body.duration_days) : void 0;
       if (!postId) {
         return c.json({ success: false, error: "post_id wajib disertakan" }, 400);
       }
@@ -35950,7 +36259,8 @@ var TransactionController = class {
         userEmail: user.email,
         postId,
         featureType,
-        grossAmount
+        grossAmount,
+        durationDays
       });
       return c.json(
         {

@@ -4,7 +4,14 @@
 // Mendukung Supabase Query & In-Memory Fallback untuk pengujian cepat
 // =====================================================================
 
-import type { Comment, Post, PostCategory, PostStatus } from '@menfessin-aja/shared';
+import {
+  computeBoostExpiresAt,
+  isPostBoostActive,
+  type Comment,
+  type Post,
+  type PostCategory,
+  type PostStatus,
+} from '@menfessin-aja/shared';
 import crypto from 'node:crypto';
 import { isSupabaseConfigured, supabase } from '../config/supabase.js';
 
@@ -28,6 +35,8 @@ const initialPinnedPost: Post = {
   extra_meta: {
     category_pill: 'Info kampus',
     is_superchat: true,
+    boost_duration_days: 1,
+    boost_expires_at: computeBoostExpiresAt(1),
   },
   created_at: new Date().toISOString(),
 };
@@ -95,10 +104,55 @@ export class PostRepository {
   }
 
   /**
+   * Menonaktifkan status is_boosted pada Superchat (>24 jam) atau Boost Marketplace (>N hari)
+   * yang sudah melewati batas waktu aktif sehingga otomatis kembali menjadi postingan biasa.
+   */
+  static async expireStaleBoosts(nowMs = Date.now()): Promise<number> {
+    let expiredCount = 0;
+
+    for (const [id, post] of mockPosts.entries()) {
+      if (post.is_boosted && !isPostBoostActive(post, nowMs)) {
+        mockPosts.set(id, { ...post, is_boosted: false });
+        expiredCount++;
+      }
+    }
+
+    if (isSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase
+          .from('posts')
+          .select('id, is_boosted, created_at, extra_meta')
+          .eq('is_boosted', true);
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const expiredIds = data
+            .filter((row: any) => !isPostBoostActive(row, nowMs))
+            .map((row: any) => String(row.id));
+
+          if (expiredIds.length > 0) {
+            await supabase
+              .from('posts')
+              .update({ is_boosted: false })
+              .in('id', expiredIds);
+            expiredCount += expiredIds.length;
+          }
+        }
+      } catch (err) {
+        console.warn('[PostRepository] Gagal mengevaluasi kedaluwarsa boost di Supabase:', err);
+      }
+    }
+
+    return expiredCount;
+  }
+
+  /**
    * Mengambil daftar postingan dengan filter kategori, pagination, & sorting
-   * Urutan: is_boosted (Superchat/Pinned) selalu di atas, lalu created_at DESC
+   * Urutan: is_boosted (Superchat/Pinned yang masih aktif) selalu di atas, lalu created_at DESC
    */
   static async findAll(options: FindPostsOptions = {}): Promise<{ posts: PostWithMeta[]; total: number }> {
+    const nowMs = Date.now();
+    await this.expireStaleBoosts(nowMs);
+
     const {
       kategori,
       status,
@@ -137,6 +191,7 @@ export class PostRepository {
       if (!error && data) {
         const posts: PostWithMeta[] = data.map((item: any) => ({
           ...item,
+          is_boosted: isPostBoostActive(item, nowMs),
           author_email: item.users?.email,
           author_status: item.users?.status,
           comments_count: item.comments?.[0]?.count || 0,
@@ -222,6 +277,8 @@ export class PostRepository {
    * Mengambil post berdasarkan ID
    */
   static async findById(id: string): Promise<Post | null> {
+    const nowMs = Date.now();
+
     if (isSupabaseConfigured) {
       const { data, error } = await supabase
         .from('posts')
@@ -230,11 +287,22 @@ export class PostRepository {
         .maybeSingle();
 
       if (!error && data) {
-        return data as Post;
+        const post = data as Post;
+        if (post.is_boosted && !isPostBoostActive(post, nowMs)) {
+          await supabase.from('posts').update({ is_boosted: false }).eq('id', id);
+          post.is_boosted = false;
+        }
+        return post;
       }
     }
 
-    return mockPosts.get(id) || null;
+    const memPost = mockPosts.get(id) || null;
+    if (memPost && memPost.is_boosted && !isPostBoostActive(memPost, nowMs)) {
+      const normalized = { ...memPost, is_boosted: false };
+      mockPosts.set(id, normalized);
+      return normalized;
+    }
+    return memPost;
   }
 
   /**
@@ -256,9 +324,13 @@ export class PostRepository {
     mockPosts.set(id, updatedPost);
 
     if (isSupabaseConfigured) {
+      const dbUpdates: Partial<Post> = {
+        ...updates,
+        ...(updates.extra_meta ? { extra_meta: updatedPost.extra_meta } : {})
+      };
       await supabase
         .from('posts')
-        .update(updates)
+        .update(dbUpdates)
         .eq('id', id);
     }
 

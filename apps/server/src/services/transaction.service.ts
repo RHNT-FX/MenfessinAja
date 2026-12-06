@@ -3,7 +3,17 @@
 // Alur Pembayaran Midtrans Snap QRIS, Validasi SHA512 & Aktivasi Boost
 // =====================================================================
 
-import type { Transaction, TransactionStatus } from '@menfessin-aja/shared';
+import {
+  calculateMarketplaceBoostPrice,
+  clampBoostDays,
+  computeBoostExpiresAt,
+  MARKETPLACE_BOOST_MIN_PRICE,
+  SUPERCHAT_DURATION_DAYS,
+  SUPERCHAT_PRICE,
+  type Post,
+  type Transaction,
+  type TransactionStatus,
+} from '@menfessin-aja/shared';
 import { ENV } from '../config/env.js';
 import { PostRepository } from '../repositories/post.repository.js';
 import { TransactionRepository } from '../repositories/transaction.repository.js';
@@ -15,6 +25,7 @@ export interface CheckoutInput {
   postId: string;
   featureType: 'superchat' | 'boost_listing';
   grossAmount?: number;
+  durationDays?: number;
 }
 
 export interface CheckoutOutput {
@@ -22,6 +33,7 @@ export interface CheckoutOutput {
   token: string;
   redirectUrl: string;
   grossAmount: number;
+  durationDays: number;
   featureType: string;
   isMock: boolean;
 }
@@ -31,10 +43,44 @@ export interface WebhookResult {
   orderId: string;
   status: TransactionStatus;
   isBoosted: boolean;
+  durationDays?: number;
+  boostExpiresAt?: string;
   message: string;
 }
 
 export class TransactionService {
+  /**
+   * Mengaktifkan status is_boosted beserta batas waktu aktif (24 jam untuk Superchat,
+   * atau 1-15 hari sesuai pilihan untuk Boost Marketplace).
+   */
+  private static async activateBoostForPost(postId: string): Promise<{
+    durationDays: number;
+    boostedAt: string;
+    boostExpiresAt: string;
+  }> {
+    const post = await PostRepository.findById(postId);
+    const durationDays =
+      post?.kategori === 'marketplace'
+        ? clampBoostDays(post.extra_meta?.boost_duration_days, 1)
+        : SUPERCHAT_DURATION_DAYS;
+
+    const nowMs = Date.now();
+    const boostedAt = new Date(nowMs).toISOString();
+    const boostExpiresAt = computeBoostExpiresAt(durationDays, nowMs);
+
+    await PostRepository.update(postId, {
+      is_boosted: true,
+      status: 'approved',
+      extra_meta: {
+        boost_duration_days: durationDays,
+        boosted_at: boostedAt,
+        boost_expires_at: boostExpiresAt,
+      },
+    });
+
+    return { durationDays, boostedAt, boostExpiresAt };
+  }
+
   /**
    * Menyiapkan transaksi Snap QRIS baru untuk Superchat atau Boost
    */
@@ -43,9 +89,11 @@ export class TransactionService {
 
     // 1. Validasi postingan terkait (dukung pre-payment sebelum submit atau post spesifik)
     let targetPostId = postId;
+    let targetPost: Post | null = null;
     if (postId && !postId.startsWith('temp')) {
       const post = await PostRepository.findById(postId);
       if (post) {
+        targetPost = post;
         targetPostId = post.id;
       }
     }
@@ -53,12 +101,43 @@ export class TransactionService {
       targetPostId = '10000000-0000-0000-0000-000000000001';
     }
 
-    // 2. Tentukan nominal biaya (Default: Rp5.000 sesuai SDD & Figma)
-    const grossAmount = input.grossAmount && input.grossAmount > 0 ? input.grossAmount : 5000;
-    const itemName =
-      featureType === 'superchat'
-        ? 'Superchat Pinned Post Menfess (24 Jam)'
-        : 'Boost Listing Marketplace (24 Jam)';
+    // 2. Tentukan durasi & nominal biaya secara otoritatif di backend
+    let durationDays = SUPERCHAT_DURATION_DAYS;
+    let grossAmount = SUPERCHAT_PRICE;
+    let itemName = 'Superchat Pinned Post Menfess (24 Jam)';
+
+    if (featureType === 'superchat') {
+      durationDays = SUPERCHAT_DURATION_DAYS;
+      grossAmount = input.grossAmount && input.grossAmount > 0 ? input.grossAmount : SUPERCHAT_PRICE;
+      itemName = 'Superchat Pinned Post Menfess (24 Jam)';
+    } else {
+      if (input.durationDays !== undefined) {
+        durationDays = clampBoostDays(input.durationDays, 1);
+        grossAmount = calculateMarketplaceBoostPrice(durationDays);
+        if (targetPost) {
+          await PostRepository.update(targetPost.id, {
+            extra_meta: {
+              boost_duration_days: durationDays,
+              boost_price: grossAmount,
+            },
+          });
+        }
+      } else if (targetPost?.extra_meta?.boost_duration_days) {
+        durationDays = clampBoostDays(targetPost.extra_meta.boost_duration_days, 1);
+        grossAmount = calculateMarketplaceBoostPrice(durationDays);
+      } else {
+        durationDays = 1;
+        grossAmount =
+          input.grossAmount && input.grossAmount > 0
+            ? input.grossAmount
+            : MARKETPLACE_BOOST_MIN_PRICE;
+      }
+
+      itemName =
+        durationDays === 1
+          ? 'Boost Listing Marketplace (1 Hari / 24 Jam)'
+          : `Boost Listing Marketplace (${durationDays} Hari)`;
+    }
 
     // 3. Buat Order ID unik: ORDER-<TYPE>-<TIMESTAMP>-<RAND>
     const orderId = `ORDER-${featureType.toUpperCase()}-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
@@ -86,6 +165,7 @@ export class TransactionService {
       token: snapResult.token,
       redirectUrl: snapResult.redirectUrl,
       grossAmount,
+      durationDays,
       featureType,
       isMock: snapResult.isMock
     };
@@ -155,12 +235,10 @@ export class TransactionService {
     // 3. Update status pembayaran di database
     await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
 
-    // 4. Jika lunas (settlement), aktifkan is_boosted = true dan pastikan status = 'approved'
+    // 4. Jika lunas (settlement), aktifkan is_boosted = true beserta batas waktu aktif
+    let activation: { durationDays: number; boostExpiresAt: string } | undefined;
     if (shouldBoost && transaction.post_id) {
-      await PostRepository.update(transaction.post_id, {
-        is_boosted: true,
-        status: 'approved'
-      });
+      activation = await this.activateBoostForPost(transaction.post_id);
     }
 
     return {
@@ -168,6 +246,8 @@ export class TransactionService {
       orderId,
       status: newStatus,
       isBoosted: shouldBoost,
+      durationDays: activation?.durationDays,
+      boostExpiresAt: activation?.boostExpiresAt,
       message: `Webhook berhasil diproses. Status: ${newStatus}`
     };
   }
@@ -178,6 +258,8 @@ export class TransactionService {
   static async getTransactionStatus(orderId: string): Promise<{
     transaction: Transaction | null;
     isBoosted: boolean;
+    boostExpiresAt?: string | null;
+    durationDays?: number;
   }> {
     const transaction = await TransactionRepository.findByOrderId(orderId);
     if (!transaction) {
@@ -185,12 +267,16 @@ export class TransactionService {
     }
 
     let isBoosted = false;
+    let boostExpiresAt: string | null | undefined;
+    let durationDays: number | undefined;
     if (transaction.post_id) {
       const post = await PostRepository.findById(transaction.post_id);
       isBoosted = Boolean(post?.is_boosted);
+      boostExpiresAt = post?.extra_meta?.boost_expires_at || null;
+      durationDays = post?.extra_meta?.boost_duration_days;
     }
 
-    return { transaction, isBoosted };
+    return { transaction, isBoosted, boostExpiresAt, durationDays };
   }
 
   /**
@@ -205,12 +291,10 @@ export class TransactionService {
     // Update status transaksi menjadi 'settlement'
     await TransactionRepository.updateStatus(orderId, 'settlement', 'qris_simulated');
 
-    // Aktifkan boost pada postingan terkait dan ubah status menjadi approved
+    // Aktifkan boost pada postingan terkait beserta masa berlaku
+    let activation: { durationDays: number; boostExpiresAt: string } | undefined;
     if (transaction.post_id) {
-      await PostRepository.update(transaction.post_id, {
-        is_boosted: true,
-        status: 'approved'
-      });
+      activation = await this.activateBoostForPost(transaction.post_id);
     }
 
     return {
@@ -218,6 +302,8 @@ export class TransactionService {
       orderId,
       status: 'settlement',
       isBoosted: true,
+      durationDays: activation?.durationDays,
+      boostExpiresAt: activation?.boostExpiresAt,
       message: 'Simulasi pembayaran QRIS berhasil! Postingan kini berstatus Pinned/Superchat.'
     };
   }

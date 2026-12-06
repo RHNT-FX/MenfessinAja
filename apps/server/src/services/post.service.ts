@@ -3,7 +3,17 @@
 // Sesuai SRS FR-001, FR-003, NFR-002, dan SDD 4.3
 // =====================================================================
 
-import type { Comment, Post, PostCategory, PostStatus } from '@menfessin-aja/shared';
+import {
+  calculateMarketplaceBoostPrice,
+  clampBoostDays,
+  SUPERCHAT_DURATION_DAYS,
+  type Comment,
+  type Post,
+  type PostCategory,
+  type PostStatus,
+  type PostUserReport,
+  type ReportReasonCategory,
+} from '@menfessin-aja/shared';
 import { PostRepository, type PostWithMeta } from '../repositories/post.repository.js';
 import { sanitizeContent } from '../utils/sanitizer.js';
 import { AiModerationService, type ModerationResult } from './ai-moderation.service.js';
@@ -61,6 +71,7 @@ export class PostService {
       extra_meta: {
         category_pill: categoryPill,
         is_superchat: isSuperchat,
+        ...(isSuperchat ? { boost_duration_days: SUPERCHAT_DURATION_DAYS } : {}),
         moderation_flags: moderation.flags,
       },
     });
@@ -116,13 +127,28 @@ export class PostService {
     harga: number;
     whatsapp: string;
     kondisi?: 'baru' | 'bekas';
+    kategoriBarang?: string;
     lokasi?: string;
     mediaUrl?: string;
     isBoosted?: boolean;
+    boostDays?: number;
   }): Promise<Post> {
-    const { userId, judul, deskripsi, harga, whatsapp, kondisi = 'bekas', lokasi = 'Sekitar kampus', mediaUrl, isBoosted = false } = input;
+    const {
+      userId,
+      judul,
+      deskripsi,
+      harga,
+      whatsapp,
+      kondisi = 'bekas',
+      kategoriBarang = 'Umum',
+      lokasi = 'Sekitar kampus',
+      mediaUrl,
+      isBoosted = false,
+      boostDays,
+    } = input;
     const sanitizedDesc = sanitizeContent(deskripsi).sanitizedText;
     const sanitizedTitle = sanitizeContent(judul).sanitizedText;
+    const durationDays = clampBoostDays(boostDays, 1);
 
     const initialStatus: PostStatus = isBoosted ? 'pending_payment' : 'approved';
 
@@ -140,8 +166,15 @@ export class PostService {
         harga,
         whatsapp,
         kondisi,
+        kategori_barang: kategoriBarang,
         lokasi,
-        status_barang: 'Tersedia'
+        status_barang: 'Tersedia',
+        ...(isBoosted
+          ? {
+              boost_duration_days: durationDays,
+              boost_price: calculateMarketplaceBoostPrice(durationDays),
+            }
+          : {}),
       }
     });
   }
@@ -159,7 +192,12 @@ export class PostService {
     }
     const updated = await PostRepository.update(postId, {
       status: 'approved',
-      is_boosted: false
+      is_boosted: false,
+      extra_meta: {
+        is_superchat: false,
+        boosted_at: null,
+        boost_expires_at: null,
+      },
     });
     if (!updated) {
       throw new Error('Gagal memperbarui status postingan');
@@ -239,5 +277,91 @@ export class PostService {
    */
   static async getComments(postId: string): Promise<Comment[]> {
     return PostRepository.getComments(postId);
+  }
+
+  /**
+   * Melaporkan postingan oleh pengguna ke antrean moderasi admin
+   */
+  static async reportPost(input: {
+    postId: string;
+    reporterId: string;
+    reporterEmail?: string;
+    alasanKategori: ReportReasonCategory;
+    detail?: string;
+  }): Promise<{ post: Post; reportsCount: number; autoFlagged: boolean }> {
+    const { postId, reporterId, reporterEmail, alasanKategori, detail } = input;
+
+    const post = await PostRepository.findById(postId);
+    if (!post) {
+      throw new Error('Postingan tidak ditemukan');
+    }
+
+    const reasonLabels: Record<ReportReasonCategory, string> = {
+      doxxing: 'Doxxing / Data Pribadi',
+      ujaran_kebencian: 'Ujaran Kebencian / Kasar',
+      penipuan_spam: 'Spam / Indikasi Penipuan',
+      konten_tidak_pantas: 'Konten Tidak Pantas',
+      lainnya: 'Pelanggaran Pedoman Lainnya',
+    };
+
+    const meta = post.extra_meta || {};
+    const reportedByIds = Array.isArray(meta.reported_by_ids)
+      ? meta.reported_by_ids.map(String)
+      : [];
+
+    if (reportedByIds.includes(reporterId)) {
+      throw new Error('Anda sudah melaporkan kiriman ini sebelumnya.');
+    }
+
+    const reasonLabel = reasonLabels[alasanKategori] || 'Pelanggaran Pedoman';
+    const sanitizedDetail = detail?.trim() ? sanitizeContent(detail.trim()).sanitizedText : undefined;
+
+    const newReport: PostUserReport = {
+      user_id: reporterId,
+      user_email: reporterEmail,
+      reason_category: alasanKategori,
+      reason_label: reasonLabel,
+      ...(sanitizedDetail ? { detail: sanitizedDetail } : {}),
+      created_at: new Date().toISOString(),
+    };
+
+    const existingReports = Array.isArray(meta.user_reports) ? meta.user_reports : [];
+    const nextReports = [...existingReports, newReport];
+    const nextReportedByIds = [...reportedByIds, reporterId];
+    const nextCount = nextReports.length;
+
+    const existingFlags = Array.isArray(meta.moderation_flags)
+      ? meta.moderation_flags.map(String)
+      : [];
+    const reportFlag = `Laporan Warga: ${reasonLabel}`;
+    const nextFlags = existingFlags.includes(reportFlag)
+      ? existingFlags
+      : [...existingFlags, reportFlag];
+
+    // Jika dilaporkan oleh >= 3 pengguna berbeda, otomatis tahan sementara ('flagged')
+    const autoFlagged = nextCount >= 3 && post.status === 'approved';
+    const nextStatus: PostStatus = autoFlagged ? 'flagged' : post.status;
+
+    const updatedPost = await PostRepository.update(postId, {
+      status: nextStatus,
+      extra_meta: {
+        ...meta,
+        reports_count: nextCount,
+        reported_by_ids: nextReportedByIds,
+        user_reports: nextReports,
+        pending_report_review: true,
+        moderation_flags: nextFlags,
+      },
+    });
+
+    if (!updatedPost) {
+      throw new Error('Gagal menyimpan laporan');
+    }
+
+    return {
+      post: updatedPost,
+      reportsCount: nextCount,
+      autoFlagged,
+    };
   }
 }

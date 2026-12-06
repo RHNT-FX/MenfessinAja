@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import {
+  Flag,
   Image as ImageIcon,
   Loader2,
   Search,
@@ -234,6 +236,26 @@ async function handleResolve(item: LostFoundItem) {
     alert(err.message || 'Gagal menandai laporan selesai');
   }
 }
+
+// Report Lost & Found Modal State
+const isReportModalOpen = ref(false);
+const reportingItem = ref<LostFoundItem | null>(null);
+const reportedItemIds = ref<Set<string>>(new Set());
+
+function openReportItem(item: LostFoundItem) {
+  if (!authStore.isAuthenticated) {
+    router.push('/login');
+    return;
+  }
+  reportingItem.value = item;
+  isReportModalOpen.value = true;
+}
+
+function handleItemReported(postId: string) {
+  const next = new Set(reportedItemIds.value);
+  next.add(postId);
+  reportedItemIds.value = next;
+}
 </script>
 
 <template>
@@ -375,8 +397,18 @@ async function handleResolve(item: LostFoundItem) {
                   {{ item.actionText }}
                 </button>
 
-                <button class="text-[11px] text-ink-muted hover:text-ink">
-                  Laporkan
+                <button
+                  type="button"
+                  @click="openReportItem(item)"
+                  class="text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+                  :class="
+                    reportedItemIds.has(item.id)
+                      ? 'text-emerald-700 font-semibold'
+                      : 'text-ink-muted hover:text-red-700'
+                  "
+                >
+                  <Flag class="w-3 h-3" />
+                  <span>{{ reportedItemIds.has(item.id) ? 'Dilaporkan' : 'Laporkan' }}</span>
                 </button>
               </div>
             </div>
@@ -561,5 +593,15 @@ async function handleResolve(item: LostFoundItem) {
         </div>
       </div>
     </div>
+
+    <!-- MODAL LAPORKAN LOST & FOUND -->
+    <ReportPostModal
+      :open="isReportModalOpen"
+      :post-id="reportingItem?.id || ''"
+      :post-snippet="reportingItem?.title || ''"
+      category-label="Laporan Lost & Found"
+      @close="isReportModalOpen = false"
+      @reported="handleItemReported"
+    />
   </div>
 </template>

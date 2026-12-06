@@ -3,7 +3,7 @@
 // Menangani request HTTP untuk linimasa, kirim menfess, vote, & komentar
 // =====================================================================
 
-import { CreateCommentSchema, CreateMenfessSchema } from '@menfessin-aja/shared';
+import { CreateCommentSchema, CreateMenfessSchema, ReportPostSchema } from '@menfessin-aja/shared';
 import type { Context } from 'hono';
 import { PostService } from '../services/post.service.js';
 
@@ -155,9 +155,11 @@ export class PostController {
         harga: Number(body.harga),
         whatsapp: String(body.whatsapp || '081234567890'),
         kondisi: body.kondisi === 'baru' ? 'baru' : 'bekas',
+        kategoriBarang: body.kategori_barang ? String(body.kategori_barang) : 'Umum',
         lokasi: body.lokasi || 'Kampus',
         mediaUrl: body.media_url,
-        isBoosted: Boolean(body.is_boosted)
+        isBoosted: Boolean(body.is_boosted),
+        boostDays: body.boost_days !== undefined ? Number(body.boost_days) : undefined,
       });
 
       return c.json({
@@ -349,6 +351,58 @@ export class PostController {
       });
     } catch (err: any) {
       return c.json({ success: false, error: err.message || 'Gagal menghapus postingan' }, 400);
+    }
+  }
+
+  /**
+   * POST /api/posts/:id/report
+   * Melaporkan kiriman menfess, marketplace, atau lost & found ke antrean moderator
+   */
+  static async reportPost(c: Context) {
+    try {
+      const user = c.get('user');
+      if (!user) {
+        return c.json({ success: false, error: 'Silakan login terlebih dahulu untuk melaporkan kiriman' }, 401);
+      }
+
+      const postId = c.req.param('id') || '';
+      if (!postId) {
+        return c.json({ success: false, error: 'ID postingan wajib disertakan' }, 400);
+      }
+
+      const body = await c.req.json().catch(() => ({}));
+      const parseResult = ReportPostSchema.safeParse(body);
+      if (!parseResult.success) {
+        return c.json(
+          {
+            success: false,
+            error: parseResult.error.errors[0]?.message || 'Data laporan tidak valid'
+          },
+          400
+        );
+      }
+
+      const result = await PostService.reportPost({
+        postId,
+        reporterId: String(user.id),
+        reporterEmail: user.email,
+        alasanKategori: parseResult.data.alasan_kategori,
+        detail: parseResult.data.detail
+      });
+
+      return c.json(
+        {
+          success: true,
+          message: result.autoFlagged
+            ? 'Laporan diterima! Kiriman otomatis ditahan sementara untuk ditinjau admin.'
+            : 'Laporan berhasil dikirim! Tim moderator akan segera meninjau kiriman ini.',
+          data: result
+        },
+        201
+      );
+    } catch (err: any) {
+      const status = err.message?.includes('tidak ditemukan') ? 404 : 400;
+      return c.json({ success: false, error: err.message || 'Gagal mengirim laporan' }, status);
     }
   }
 }

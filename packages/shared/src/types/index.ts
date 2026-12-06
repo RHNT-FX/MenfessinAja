@@ -17,11 +17,36 @@ export interface User {
 export type PostCategory = 'menfess' | 'marketplace' | 'lost_found';
 export type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold' | 'pending_payment';
 
+export interface PostUserReport {
+  user_id: string;
+  user_email?: string;
+  reason_category: string;
+  reason_label: string;
+  detail?: string;
+  created_at: string;
+}
+
 export interface PostExtraMeta {
+  // Menfess / Boost & Superchat
+  category_pill?: string;
+  is_superchat?: boolean;
+  boost_duration_days?: number;
+  boost_price?: number;
+  boosted_at?: string | null;
+  boost_expires_at?: string | null;
+  // Pelaporan Pengguna & Moderasi
+  reports_count?: number;
+  reported_by_ids?: string[];
+  user_reports?: PostUserReport[];
+  pending_report_review?: boolean;
+  moderation_flags?: string[];
   // Marketplace
+  judul?: string;
   harga?: number;
   whatsapp?: string;
   kondisi?: 'baru' | 'bekas';
+  kategori_barang?: string;
+  status_barang?: string;
   // Lost & Found
   tipe_laporan?: 'hilang' | 'ditemukan';
   lokasi?: string;

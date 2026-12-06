@@ -3,6 +3,14 @@
  * Digunakan secara mulus saat backend Vercel sedang cold-start atau offline
  */
 
+import {
+  calculateMarketplaceBoostPrice,
+  clampBoostDays,
+  computeBoostExpiresAt,
+  isPostBoostActive,
+  SUPERCHAT_PRICE
+} from '@menfessin-aja/shared';
+
 export interface MockPost {
   id: string;
   user_id: string;
@@ -294,13 +302,33 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
 
   // 1. GET /api/posts
   if (path === '/api/posts' && method === 'GET') {
-    let posts = getStoredPosts();
+    const nowMs = Date.now();
+    const rawPosts = getStoredPosts();
+    let mutated = false;
+    let posts = rawPosts.map((p) => {
+      if (p.is_boosted && !isPostBoostActive(p, nowMs)) {
+        mutated = true;
+        return { ...p, is_boosted: false };
+      }
+      return p;
+    });
+    if (mutated) {
+      savePosts(posts);
+    }
+
     // Support category filter (e.g. ?kategori=marketplace or ?kategori=lost_found or ?kategori=menfess)
     const urlParams = endpoint.includes('?') ? new URLSearchParams(endpoint.split('?')[1]) : null;
     const kategori = urlParams?.get('kategori') || options.params?.kategori;
     if (kategori) {
       posts = posts.filter(p => p.kategori === kategori);
     }
+    posts.sort((a, b) => {
+      const aActive = isPostBoostActive(a, nowMs);
+      const bActive = isPostBoostActive(b, nowMs);
+      if (aActive && !bActive) return -1;
+      if (!aActive && bActive) return 1;
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
     return {
       success: true,
       data: {
@@ -333,7 +361,13 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
         kategori_barang: body.kategori_barang || 'Umum',
         lokasi: body.lokasi || 'Sekitar kampus',
         whatsapp: body.whatsapp || '081234567890',
-        status_barang: 'Tersedia'
+        status_barang: 'Tersedia',
+        ...(body.is_boosted
+          ? {
+              boost_duration_days: clampBoostDays(body.boost_days, 1),
+              boost_price: calculateMarketplaceBoostPrice(clampBoostDays(body.boost_days, 1))
+            }
+          : {})
       },
       created_at: new Date().toISOString()
     };
@@ -527,6 +561,64 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
     };
   }
 
+  // 4.1 POST /api/posts/:id/report
+  if (path.includes('/report') && method === 'POST') {
+    const postId = path.split('/')[3];
+    const body = options.body ? JSON.parse(options.body) : {};
+    const reasonLabels: Record<string, string> = {
+      doxxing: 'Doxxing / Data Pribadi',
+      ujaran_kebencian: 'Ujaran Kebencian / Kasar',
+      penipuan_spam: 'Spam / Indikasi Penipuan',
+      konten_tidak_pantas: 'Konten Tidak Pantas',
+      lainnya: 'Pelanggaran Pedoman Lainnya'
+    };
+    const reasonCategory = String(body.alasan_kategori || 'lainnya');
+    const reasonLabel = reasonLabels[reasonCategory] || 'Pelanggaran Pedoman';
+
+    const posts = getStoredPosts();
+    const target = posts.find((p) => p.id === postId);
+    if (target) {
+      const meta = target.extra_meta || {};
+      const existingReports = Array.isArray(meta.user_reports) ? (meta.user_reports as any[]) : [];
+      const existingFlags = Array.isArray(meta.moderation_flags)
+        ? (meta.moderation_flags as string[])
+        : [];
+      const nextReports = [
+        ...existingReports,
+        {
+          user_id: '00000000-0000-0000-0000-000000000002',
+          reason_category: reasonCategory,
+          reason_label: reasonLabel,
+          detail: body.detail || undefined,
+          created_at: new Date().toISOString()
+        }
+      ];
+      const flagText = `Laporan Warga: ${reasonLabel}`;
+      target.extra_meta = {
+        ...meta,
+        reports_count: nextReports.length,
+        user_reports: nextReports,
+        pending_report_review: true,
+        moderation_flags: existingFlags.includes(flagText)
+          ? existingFlags
+          : [...existingFlags, flagText]
+      };
+      if (nextReports.length >= 3) {
+        target.status = 'flagged';
+      }
+      savePosts(posts);
+    }
+
+    return {
+      success: true,
+      message: 'Laporan berhasil dikirim! Tim moderator akan segera meninjau kiriman ini.',
+      data: {
+        postId,
+        reportsCount: Number(target?.extra_meta?.reports_count || 1)
+      }
+    };
+  }
+
   // 5. GET /api/posts/:id/comments
   if (path.includes('/comments') && method === 'GET') {
     const postId = path.split('/')[3];
@@ -595,15 +687,21 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
   // 7. POST /api/transactions/checkout
   if (path === '/api/transactions/checkout' && method === 'POST') {
     const body = options.body ? JSON.parse(options.body) : {};
-    const orderId = 'ORDER-SUPERCHAT-' + Date.now();
+    const isBoostListing = body.feature_type === 'boost_listing';
+    const durationDays = isBoostListing ? clampBoostDays(body.duration_days, 1) : 1;
+    const amount = isBoostListing
+      ? calculateMarketplaceBoostPrice(durationDays)
+      : Number(body.gross_amount) || SUPERCHAT_PRICE;
+    const orderId = `ORDER-${isBoostListing ? 'BOOST_LISTING' : 'SUPERCHAT'}-${Date.now()}__${body.post_id || ''}__${durationDays}`;
     return {
       success: true,
       data: {
         orderId,
         token: 'snap-token-mock-' + Date.now(),
         snapToken: 'snap-token-mock-' + Date.now(),
-        grossAmount: body.gross_amount || 5000,
-        amount: body.gross_amount || 5000,
+        grossAmount: amount,
+        amount,
+        durationDays,
         redirectUrl: 'https://app.midtrans.com/snap/v4/redirection/demo',
         isMock: false
       }
@@ -613,12 +711,35 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
   // 8. POST /api/transactions/:orderId/simulate
   if (path.includes('/simulate') && method === 'POST') {
     const orderId = path.split('/')[3];
+    const parts = orderId.split('__');
+    const postId = parts[1] || '';
+    const durationDays = clampBoostDays(parts[2], 1);
+    const boostExpiresAt = computeBoostExpiresAt(durationDays);
+    if (postId) {
+      const posts = getStoredPosts();
+      const target = posts.find((p) => p.id === postId);
+      if (target) {
+        target.is_boosted = true;
+        target.status = 'approved';
+        target.extra_meta = {
+          ...(target.extra_meta || {}),
+          boost_duration_days: target.kategori === 'marketplace' ? durationDays : 1,
+          boosted_at: new Date().toISOString(),
+          boost_expires_at:
+            target.kategori === 'marketplace' ? boostExpiresAt : computeBoostExpiresAt(1)
+        };
+        savePosts(posts);
+      }
+    }
     return {
       success: true,
       message: 'Pembayaran berhasil disimulasikan sebagai SETTLEMENT',
       data: {
         orderId,
-        status: 'settlement'
+        status: 'settlement',
+        isBoosted: true,
+        durationDays,
+        boostExpiresAt
       }
     };
   }
@@ -643,9 +764,16 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
 
   // 10. GET /api/admin/posts/flagged
   if (path === '/api/admin/posts/flagged' && method === 'GET') {
+    const posts = getStoredPosts();
+    const flagged = posts.filter(
+      (p) =>
+        p.status === 'flagged' ||
+        p.extra_meta?.pending_report_review === true ||
+        Number(p.extra_meta?.reports_count || 0) > 0
+    );
     return {
       success: true,
-      data: { items: [] }
+      data: flagged
     };
   }
 

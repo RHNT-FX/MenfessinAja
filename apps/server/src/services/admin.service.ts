@@ -17,14 +17,21 @@ export interface ModeratePostInput {
 
 export class AdminService {
   /**
-   * Mengambil antrean postingan berstatus flagged untuk dimoderasi
+   * Mengambil antrean postingan berstatus flagged ATAU yang memiliki laporan pengguna aktif
    */
   static async getFlaggedQueue(): Promise<Post[]> {
     const { posts } = await PostRepository.findAll({
-      status: 'flagged',
-      limit: 50,
+      status: 'all',
+      limit: 100,
     });
-    return posts;
+    return posts.filter((p) => {
+      if (p.status === 'flagged') return true;
+      if (p.status === 'rejected') return false;
+      const meta = p.extra_meta || {};
+      if (meta.pending_report_review === true) return true;
+      if (meta.pending_report_review === false) return false;
+      return Number(meta.reports_count || 0) > 0;
+    });
   }
 
   /**
@@ -160,12 +167,13 @@ export class AdminService {
       throw new Error('Postingan tidak ditemukan');
     }
 
-    // Perbarui status postingan
+    // Perbarui status postingan (dan bersihkan antrean laporan jika disetujui admin)
     const newStatus = keputusan === 'approve' ? 'approved' : 'rejected';
     const updatedPost = await PostRepository.update(postId, {
       status: newStatus,
       extra_meta: {
         ...(post.extra_meta || {}),
+        pending_report_review: false,
         moderated_by: adminId,
         moderated_at: new Date().toISOString(),
         moderation_decision: keputusan,

@@ -35,6 +35,9 @@ postsRouter.delete('/:id', requireAuth, PostController.deletePost);
 // Vote postingan (wajib login)
 postsRouter.post('/:id/vote', requireAuth, PostController.votePost);
 
+// Laporkan postingan melanggar aturan (wajib login)
+postsRouter.post('/:id/report', requireAuth, PostController.reportPost);
+
 // Komentar
 postsRouter.get('/:id/comments', PostController.getComments);
 postsRouter.post('/:id/comments', requireAuth, PostController.createComment);

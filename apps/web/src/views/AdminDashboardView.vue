@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
-import type { ModerationLog, Post, Transaction, User, UserStatus } from '@menfessin-aja/shared';
+import {
+  formatRemainingBoostTime,
+  isPostBoostActive,
+  type ModerationLog,
+  type Post,
+  type Transaction,
+  type User,
+  type UserStatus
+} from '@menfessin-aja/shared';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -808,10 +816,18 @@ function formatTime(isoStr: string) {
 
                 <!-- Boosted / Superchat Badge -->
                 <span
-                  v-if="post.is_boosted"
+                  v-if="isPostBoostActive(post)"
                   class="px-2 py-0.5 bg-badge-superchatBg text-badge-superchatText font-bold text-[10px] rounded-xs"
                 >
-                  ★ Pinned / Superchat
+                  ★ {{ post.kategori === 'marketplace' ? 'Boosted' : 'Superchat' }} · {{ formatRemainingBoostTime(post) }}
+                </span>
+
+                <!-- User Reports Count Badge -->
+                <span
+                  v-if="Number(post.extra_meta?.reports_count || 0) > 0"
+                  class="px-2 py-0.5 bg-red-100 text-red-800 border border-red-200 font-bold text-[10px] rounded-xs"
+                >
+                  ⚑ {{ post.extra_meta?.reports_count }} Laporan Warga
                 </span>
 
                 <!-- AI Score Badge -->
@@ -1097,6 +1113,24 @@ function formatTime(isoStr: string) {
             <div class="space-y-1.5 text-xs">
               <div class="font-bold text-badge-lostText text-[11px]">
                 Indikasi Pelanggaran: {{ (selectedPost.extra_meta?.moderation_flags as string[])?.join(', ') || 'Toxic / Ujaran mencurigakan' }}
+              </div>
+
+              <!-- Daftar Laporan Warga jika ada -->
+              <div
+                v-if="Array.isArray(selectedPost.extra_meta?.user_reports) && selectedPost.extra_meta.user_reports.length > 0"
+                class="p-2.5 bg-red-50 border border-red-200 rounded-xs space-y-1.5"
+              >
+                <div class="text-[10px] font-bold uppercase tracking-wider text-red-800">
+                  Laporan Warga ({{ selectedPost.extra_meta.user_reports.length }}x)
+                </div>
+                <div
+                  v-for="(rep, rIdx) in selectedPost.extra_meta.user_reports"
+                  :key="rIdx"
+                  class="text-[11px] text-red-900 border-t border-red-200/60 pt-1 first:border-t-0 first:pt-0"
+                >
+                  <strong>{{ rep.reason_label }}</strong>
+                  <span v-if="rep.detail"> — “{{ rep.detail }}”</span>
+                </div>
               </div>
               <div class="text-[11px] text-ink grid grid-cols-2 gap-2 pt-1 border-t border-border">
                 <div>

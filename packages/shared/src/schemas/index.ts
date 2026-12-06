@@ -47,11 +47,29 @@ export const CreateCommentSchema = z.object({
   isi_komentar: z.string().min(1, 'Komentar tidak boleh kosong').max(1000, 'Komentar maksimal 1000 karakter')
 });
 
+export const REPORT_REASON_CATEGORIES = [
+  'doxxing',
+  'ujaran_kebencian',
+  'penipuan_spam',
+  'konten_tidak_pantas',
+  'lainnya'
+] as const;
+
+export type ReportReasonCategory = (typeof REPORT_REASON_CATEGORIES)[number];
+
+export const ReportPostSchema = z.object({
+  alasan_kategori: z.enum(REPORT_REASON_CATEGORIES, {
+    errorMap: () => ({ message: 'Pilih alasan pelaporan yang valid' })
+  }),
+  detail: z.string().max(500, 'Keterangan tambahan maksimal 500 karakter').optional()
+});
+
 // 3. Transaction Schemas
 export const CheckoutTransactionSchema = z.object({
   post_id: z.string().uuid('ID Postingan tidak valid'),
   feature_type: z.enum(['superchat', 'boost_listing']),
-  gross_amount: z.number().positive()
+  gross_amount: z.number().positive(),
+  duration_days: z.number().int().min(1).max(15).optional()
 });
 
 // 4. Admin Moderation Schemas

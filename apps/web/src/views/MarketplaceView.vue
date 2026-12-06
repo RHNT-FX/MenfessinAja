@@ -1,11 +1,23 @@
 <script setup lang="ts">
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import { compressImageToWebp } from '@/utils/imageCompressor';
 import {
+  calculateMarketplaceBoostDiscount,
+  calculateMarketplaceBoostPrice,
+  clampBoostDays,
+  computeBoostExpiresAt,
+  formatRemainingBoostTime,
+  isPostBoostActive,
+  MARKETPLACE_BOOST_MAX_DAYS,
+  MARKETPLACE_BOOST_MIN_DAYS
+} from '@menfessin-aja/shared';
+import {
   ArrowRight,
   CheckCircle2,
+  Clock,
   Flag,
   Image as ImageIcon,
   Loader2,
@@ -17,7 +29,7 @@ import {
   X,
   Zap
 } from 'lucide-vue-next';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 interface MarketplaceItem {
@@ -34,6 +46,13 @@ interface MarketplaceItem {
   image: string;
   description: string;
   sellerWa: string;
+  created_at?: string;
+  extra_meta?: {
+    boost_duration_days?: number;
+    boosted_at?: string | null;
+    boost_expires_at?: string | null;
+    [key: string]: unknown;
+  };
 }
 
 const router = useRouter();
@@ -57,12 +76,83 @@ const formLocation = ref('');
 const formWa = ref('');
 const formDesc = ref('');
 const isBoostedSelected = ref(false);
+const boostDurationDays = ref<number>(MARKETPLACE_BOOST_MIN_DAYS);
 const formError = ref('');
+const nowMs = ref(Date.now());
+let expiryTimer: ReturnType<typeof setInterval> | null = null;
+
+const boostPresetDays = [1, 3, 7, 15];
+const selectedBoostPrice = computed(() => calculateMarketplaceBoostPrice(boostDurationDays.value));
+const selectedBoostDiscount = computed(() => calculateMarketplaceBoostDiscount(boostDurationDays.value));
+const boostSliderPercent = computed(() =>
+  ((clampBoostDays(boostDurationDays.value) - MARKETPLACE_BOOST_MIN_DAYS) /
+    (MARKETPLACE_BOOST_MAX_DAYS - MARKETPLACE_BOOST_MIN_DAYS)) *
+  100
+);
+
+function handleBoostSliderInput() {
+  if (!isBoostedSelected.value) {
+    isBoostedSelected.value = true;
+  }
+}
+
+function selectBoostPreset(days: number) {
+  boostDurationDays.value = days;
+  isBoostedSelected.value = true;
+}
+
+// Report Listing Modal State
+const isReportModalOpen = ref(false);
+const reportingProduct = ref<MarketplaceItem | null>(null);
+const reportedProductIds = ref<Set<string>>(new Set());
+
+function openReportListing(prod: MarketplaceItem) {
+  if (!authStore.isAuthenticated) {
+    router.push('/login');
+    return;
+  }
+  reportingProduct.value = prod;
+  isReportModalOpen.value = true;
+}
+
+function handleListingReported(postId: string) {
+  const next = new Set(reportedProductIds.value);
+  next.add(postId);
+  reportedProductIds.value = next;
+}
+
+function isItemBoostActive(item: MarketplaceItem | null | undefined): boolean {
+  return isPostBoostActive(item, nowMs.value);
+}
+
+function getItemBoostRemaining(item: MarketplaceItem | null | undefined): string {
+  return formatRemainingBoostTime(item, nowMs.value);
+}
+
+function buildActivatedBoostItem(
+  item: MarketplaceItem,
+  durationDays: number,
+  boostExpiresAt?: string | null
+): MarketplaceItem {
+  const validDays = clampBoostDays(durationDays, 1);
+  const nowIso = new Date().toISOString();
+  return {
+    ...item,
+    is_boosted: true,
+    extra_meta: {
+      ...(item.extra_meta || {}),
+      boost_duration_days: validDays,
+      boosted_at: nowIso,
+      boost_expires_at: boostExpiresAt || computeBoostExpiresAt(validDays)
+    }
+  };
+}
 
 interface BoostCheckoutState {
   orderId: string;
   token: string;
   grossAmount: number;
+  durationDays: number;
   status: 'pending' | 'settlement';
   postId: string;
 }
@@ -89,17 +179,29 @@ function startBoostPolling(orderId: string, postId: string) {
         if (activeBoostCheckout.value) {
           activeBoostCheckout.value.status = 'settlement';
         }
+        const activeDays =
+          res.data?.durationDays || activeBoostCheckout.value?.durationDays || boostDurationDays.value;
         if (pendingCreatedProduct.value) {
-          products.value.unshift({
-            ...pendingCreatedProduct.value,
-            is_boosted: true
-          });
+          products.value.unshift(
+            buildActivatedBoostItem(
+              pendingCreatedProduct.value,
+              activeDays,
+              res.data?.boostExpiresAt
+            )
+          );
           selectedProduct.value = products.value[0];
           pendingCreatedProduct.value = null;
         } else {
-          const targetProd = products.value.find((p) => p.id === postId);
-          if (targetProd) {
-            targetProd.is_boosted = true;
+          const idx = products.value.findIndex((p) => p.id === postId);
+          if (idx !== -1) {
+            products.value[idx] = buildActivatedBoostItem(
+              products.value[idx],
+              activeDays,
+              res.data?.boostExpiresAt
+            );
+            if (selectedProduct.value?.id === postId) {
+              selectedProduct.value = products.value[idx];
+            }
           }
         }
         stopBoostPolling();
@@ -133,17 +235,20 @@ async function triggerBoostSnapPay(tokenToUse?: string) {
     if ((window as any).snap && token) {
       (window as any).snap.pay(token, {
         onSuccess: () => {
+          const activeDays = activeBoostCheckout.value?.durationDays || boostDurationDays.value;
           if (activeBoostCheckout.value) activeBoostCheckout.value.status = 'settlement';
           if (pendingCreatedProduct.value) {
-            products.value.unshift({
-              ...pendingCreatedProduct.value,
-              is_boosted: true
-            });
+            products.value.unshift(buildActivatedBoostItem(pendingCreatedProduct.value, activeDays));
             selectedProduct.value = products.value[0];
             pendingCreatedProduct.value = null;
           } else {
-            const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
-            if (targetProd) targetProd.is_boosted = true;
+            const idx = products.value.findIndex((p) => p.id === activeBoostCheckout.value?.postId);
+            if (idx !== -1) {
+              products.value[idx] = buildActivatedBoostItem(products.value[idx], activeDays);
+              if (selectedProduct.value?.id === products.value[idx].id) {
+                selectedProduct.value = products.value[idx];
+              }
+            }
           }
           stopBoostPolling();
           setTimeout(() => {
@@ -176,18 +281,26 @@ async function handleSimulateBoostPayment() {
       method: 'POST'
     });
     if (res.success) {
+      const activeDays =
+        res.data?.durationDays || activeBoostCheckout.value.durationDays || boostDurationDays.value;
       activeBoostCheckout.value.status = 'settlement';
       if (pendingCreatedProduct.value) {
-        products.value.unshift({
-          ...pendingCreatedProduct.value,
-          is_boosted: true
-        });
+        products.value.unshift(
+          buildActivatedBoostItem(pendingCreatedProduct.value, activeDays, res.data?.boostExpiresAt)
+        );
         selectedProduct.value = products.value[0];
         pendingCreatedProduct.value = null;
       } else {
-        const targetProd = products.value.find((p) => p.id === activeBoostCheckout.value?.postId);
-        if (targetProd) {
-          targetProd.is_boosted = true;
+        const idx = products.value.findIndex((p) => p.id === activeBoostCheckout.value?.postId);
+        if (idx !== -1) {
+          products.value[idx] = buildActivatedBoostItem(
+            products.value[idx],
+            activeDays,
+            res.data?.boostExpiresAt
+          );
+          if (selectedProduct.value?.id === products.value[idx].id) {
+            selectedProduct.value = products.value[idx];
+          }
         }
       }
       stopBoostPolling();
@@ -256,6 +369,7 @@ function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   formLocation.value = '';
   formWa.value = '';
   isBoostedSelected.value = false;
+  boostDurationDays.value = MARKETPLACE_BOOST_MIN_DAYS;
   removeImage();
 }
 
@@ -322,6 +436,17 @@ function removeImage() {
 
 onMounted(() => {
   loadMarketplace();
+  expiryTimer = setInterval(() => {
+    nowMs.value = Date.now();
+  }, 60000);
+});
+
+onUnmounted(() => {
+  stopBoostPolling();
+  if (expiryTimer) {
+    clearInterval(expiryTimer);
+    expiryTimer = null;
+  }
 });
 
 async function loadMarketplace() {
@@ -345,7 +470,9 @@ async function loadMarketplace() {
         status: item.extra_meta?.status_barang || (item.status === 'resolved' ? 'Terjual' : 'Tersedia'),
         image: item.media_url || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80',
         description: item.teks_konten,
-        sellerWa: item.extra_meta?.whatsapp || '081234567890'
+        sellerWa: item.extra_meta?.whatsapp || '081234567890',
+        created_at: item.created_at,
+        extra_meta: item.extra_meta
       }));
       if (products.value.length > 0 && !selectedProduct.value) {
         selectedProduct.value = products.value[0];
@@ -374,17 +501,22 @@ async function handleCreateProduct() {
   formError.value = '';
   isSubmitting.value = true;
   try {
+    const chosenDays = clampBoostDays(boostDurationDays.value, 1);
+    const chosenBoostPrice = calculateMarketplaceBoostPrice(chosenDays);
+
     const res = await apiFetch('/api/posts/marketplace', {
       method: 'POST',
       body: JSON.stringify({
         judul: formTitle.value,
         harga: Number(formPrice.value),
         kondisi: formCondition.value,
+        kategori_barang: formCategory.value,
         whatsapp: formWa.value || '081234567890',
         lokasi: formLocation.value || 'Sekitar kampus',
         deskripsi: formDesc.value,
         media_url: imagePreview.value || undefined,
-        is_boosted: isBoostedSelected.value
+        is_boosted: isBoostedSelected.value,
+        boost_days: isBoostedSelected.value ? chosenDays : undefined
       })
     });
 
@@ -402,7 +534,9 @@ async function handleCreateProduct() {
         status: 'Tersedia',
         image: res.data.media_url || imagePreview.value || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80',
         description: res.data.teks_konten,
-        sellerWa: formWa.value || '081234567890'
+        sellerWa: formWa.value || '081234567890',
+        created_at: res.data.created_at || new Date().toISOString(),
+        extra_meta: res.data.extra_meta || {}
       };
 
       // Jika TIDAK memilih Boost Listing (Pasang iklan gratis biasa)
@@ -413,7 +547,7 @@ async function handleCreateProduct() {
         return;
       }
 
-      // Jika MEMILIH Boost Listing (Berbayar Rp5.000)
+      // Jika MEMILIH Boost Listing (Berbayar sesuai durasi 1-15 hari)
       // Simpan draf barang tanpa menayangkannya ke katalog publik terlebih dahulu
       pendingCreatedProduct.value = newItem;
 
@@ -423,7 +557,8 @@ async function handleCreateProduct() {
           body: JSON.stringify({
             post_id: res.data.id,
             feature_type: 'boost_listing',
-            gross_amount: 5000
+            duration_days: chosenDays,
+            gross_amount: chosenBoostPrice
           })
         });
 
@@ -431,7 +566,8 @@ async function handleCreateProduct() {
           activeBoostCheckout.value = {
             orderId: checkoutRes.data.orderId,
             token: checkoutRes.data.token,
-            grossAmount: checkoutRes.data.grossAmount || 5000,
+            grossAmount: checkoutRes.data.grossAmount || chosenBoostPrice,
+            durationDays: checkoutRes.data.durationDays || chosenDays,
             status: 'pending',
             postId: res.data.id
           };
@@ -465,13 +601,23 @@ async function handleMarkSold(prod: MarketplaceItem) {
 }
 
 const filteredProducts = computed(() => {
-  return products.value.filter((p) => {
+  const list = products.value.filter((p) => {
     const matchCat = activeCategory.value === 'Semua' || p.category === activeCategory.value;
     const matchSearch =
       !searchQuery.value ||
       p.title.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
       p.description.toLowerCase().includes(searchQuery.value.toLowerCase());
     return matchCat && matchSearch;
+  });
+
+  return list.sort((a, b) => {
+    const aActive = isItemBoostActive(a);
+    const bActive = isItemBoostActive(b);
+    if (aActive && !bActive) return -1;
+    if (!aActive && bActive) return 1;
+    const timeB = b.created_at ? Date.parse(b.created_at) : 0;
+    const timeA = a.created_at ? Date.parse(a.created_at) : 0;
+    return (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA);
   });
 });
 
@@ -572,7 +718,7 @@ function formatRupiah(num: number) {
             class="bg-surface border p-3 rounded-sm cursor-pointer transition-all hover:border-ink/40 group flex flex-col justify-between"
             :class="[
               selectedProduct?.id === prod.id ? 'border-primary ring-1 ring-primary' : 'border-border',
-              prod.is_boosted ? 'bg-primary-soft/30' : ''
+              isItemBoostActive(prod) ? 'bg-primary-soft/30' : ''
             ]"
           >
             <div>
@@ -583,12 +729,13 @@ function formatRupiah(num: number) {
                   :alt="prod.title"
                   class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
-                <!-- Boosted Badge -->
+                <!-- Boosted Badge (Aktif sesuai hari yang dipilih, lalu kembali jadi biasa) -->
                 <span
-                  v-if="prod.is_boosted"
-                  class="absolute top-2 left-2 px-1.5 py-0.5 bg-primary text-white text-[9px] font-bold uppercase rounded-xs tracking-wider"
+                  v-if="isItemBoostActive(prod)"
+                  class="absolute top-2 left-2 px-1.5 py-0.5 bg-primary text-white text-[9px] font-bold uppercase rounded-xs tracking-wider flex items-center gap-1 shadow-xs"
                 >
-                  BOOSTED
+                  <Sparkles class="w-2.5 h-2.5" />
+                  <span>BOOSTED{{ getItemBoostRemaining(prod) ? ` · ${getItemBoostRemaining(prod)}` : '' }}</span>
                 </span>
                 <!-- Status Badge -->
                 <span
@@ -631,6 +778,20 @@ function formatRupiah(num: number) {
               <span class="font-bold uppercase tracking-wider text-primary">DETAIL BARANG</span>
               <span class="px-2 py-0.5 rounded-xs text-[10px] font-semibold" :class="selectedProduct.status === 'Terjual' ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'">
                 {{ selectedProduct.status }}
+              </span>
+            </div>
+
+            <div
+              v-if="isItemBoostActive(selectedProduct)"
+              class="mb-3 px-2.5 py-1.5 bg-primary-soft border border-primary/20 rounded-xs text-[11px] font-semibold text-primary flex items-center justify-between gap-2"
+            >
+              <span class="flex items-center gap-1">
+                <Sparkles class="w-3.5 h-3.5" />
+                Boost Listing Aktif
+              </span>
+              <span class="flex items-center gap-1 text-[10px] text-primary/80">
+                <Clock class="w-3 h-3" />
+                {{ getItemBoostRemaining(selectedProduct) }}
               </span>
             </div>
 
@@ -693,9 +854,18 @@ function formatRupiah(num: number) {
               >
                 Tandai sudah terjual
               </button>
-              <button class="text-xs text-ink-muted hover:text-ink flex items-center gap-1">
+              <button
+                type="button"
+                @click="openReportListing(selectedProduct)"
+                class="text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                :class="
+                  reportedProductIds.has(selectedProduct.id)
+                    ? 'text-emerald-700 font-semibold'
+                    : 'text-ink-muted hover:text-red-700'
+                "
+              >
                 <Flag class="w-3 h-3" />
-                <span>Laporkan listing</span>
+                <span>{{ reportedProductIds.has(selectedProduct.id) ? 'Listing dilaporkan' : 'Laporkan listing' }}</span>
               </button>
             </div>
           </div>
@@ -740,7 +910,9 @@ function formatRupiah(num: number) {
               </span>
             </div>
             <p class="text-[11px] text-ink-muted leading-relaxed">
-              Iklan Anda telah dibuat. Selesaikan pembayaran QRIS Rp5.000 untuk menyematkannya di posisi teratas selama 24 jam.
+              Iklan Anda telah dibuat. Selesaikan pembayaran QRIS
+              <strong>{{ formatRupiah(activeBoostCheckout.grossAmount) }}</strong> untuk menyematkannya di posisi teratas selama
+              <strong>{{ activeBoostCheckout.durationDays }} hari ({{ activeBoostCheckout.durationDays * 24 }} jam)</strong>, setelah itu otomatis kembali menjadi listing biasa.
             </p>
           </div>
 
@@ -759,7 +931,7 @@ function formatRupiah(num: number) {
             </div>
 
             <div class="text-[11px] font-mono text-ink-muted mt-2">
-              Order ID: {{ activeBoostCheckout.orderId }} · Total: <strong>Rp5.000</strong>
+              Order ID: {{ activeBoostCheckout.orderId }} · Durasi: <strong>{{ activeBoostCheckout.durationDays }} Hari</strong> · Total: <strong>{{ formatRupiah(activeBoostCheckout.grossAmount) }}</strong>
             </div>
             <div class="text-[10px] text-ink-muted mt-1">
               Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.
@@ -961,17 +1133,99 @@ function formatRupiah(num: number) {
             </div>
           </div>
 
-          <!-- Boost Listing Checkbox -->
-          <label class="flex items-start gap-2.5 p-3 bg-primary-soft border border-primary/20 rounded-sm cursor-pointer">
-            <input v-model="isBoostedSelected" type="checkbox" class="accent-primary mt-0.5" />
-            <div class="text-xs">
-              <span class="font-bold text-primary flex items-center gap-1">
-                <Sparkles class="w-3.5 h-3.5" />
-                Sematkan dengan Boost Listing
-              </span>
-              <span class="text-ink-muted text-[11px] block mt-0.5">Tampil di urutan teratas katalog marketplace.</span>
+          <!-- Boost Listing Checkbox + Always-Visible Draggable Duration Slider (1 - 15 Hari) -->
+          <div class="p-3.5 bg-primary-soft border border-primary/25 rounded-sm space-y-3">
+            <label class="flex items-start gap-2.5 cursor-pointer select-none">
+              <input v-model="isBoostedSelected" type="checkbox" class="accent-primary mt-0.5 w-4 h-4 cursor-pointer" />
+              <div class="text-xs flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-primary flex items-center gap-1">
+                    <Sparkles class="w-3.5 h-3.5" />
+                    Sematkan dengan Boost Listing
+                  </span>
+                  <span
+                    class="text-[10px] font-bold px-2 py-0.5 rounded-xs"
+                    :class="isBoostedSelected ? 'bg-primary text-white' : 'bg-surface text-primary border border-primary/20'"
+                  >
+                    {{ isBoostedSelected ? `Aktif · ${boostDurationDays} Hari (${formatRupiah(selectedBoostPrice)})` : 'Geser / Centang untuk Boost' }}
+                  </span>
+                </div>
+                <span class="text-ink-muted text-[11px] block mt-0.5 leading-normal">
+                  Tampil di urutan teratas katalog sesuai jumlah hari yang dipilih, lalu otomatis kembali menjadi iklan biasa.
+                </span>
+              </div>
+            </label>
+
+            <!-- Interactive Slider Durasi Hari (Selalu tampil agar langsung terlihat & bisa langsung digeser) -->
+            <div
+              class="p-3 bg-surface border rounded-xs space-y-2.5 transition-opacity"
+              :class="isBoostedSelected ? 'border-primary/40 opacity-100' : 'border-border opacity-85 hover:opacity-100'"
+            >
+              <div class="flex items-baseline justify-between gap-2">
+                <div>
+                  <span class="text-[10px] font-bold uppercase tracking-wider text-ink-muted block">
+                    Geser Durasi Boost (1 – 15 Hari)
+                  </span>
+                  <span class="text-sm font-bold text-ink">
+                    {{ boostDurationDays }} Hari
+                    <span class="text-[11px] font-normal text-ink-muted">({{ boostDurationDays * 24 }} jam aktif)</span>
+                  </span>
+                </div>
+                <div class="text-right">
+                  <span class="text-base font-bold text-primary block">
+                    {{ formatRupiah(selectedBoostPrice) }}
+                  </span>
+                  <span
+                    v-if="selectedBoostDiscount > 0"
+                    class="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded-xs bg-emerald-100 text-emerald-800"
+                  >
+                    Hemat {{ formatRupiah(selectedBoostDiscount) }}
+                  </span>
+                  <span v-else class="text-[10px] text-ink-muted">1 hari = Rp1.000 · 15 hari = Rp10.000</span>
+                </div>
+              </div>
+
+              <div class="pt-1.5 pb-0.5">
+                <input
+                  v-model.number="boostDurationDays"
+                  @input="handleBoostSliderInput"
+                  @change="handleBoostSliderInput"
+                  type="range"
+                  :min="MARKETPLACE_BOOST_MIN_DAYS"
+                  :max="MARKETPLACE_BOOST_MAX_DAYS"
+                  step="1"
+                  aria-label="Pilih durasi hari Boost Listing"
+                  class="boost-range-slider w-full h-2.5 rounded-lg appearance-none cursor-grab active:cursor-grabbing accent-primary"
+                  :style="{
+                    background: `linear-gradient(to right, #284DB0 0%, #284DB0 ${boostSliderPercent}%, #CDCAC1 ${boostSliderPercent}%, #CDCAC1 100%)`
+                  }"
+                />
+                <div class="flex items-center justify-between text-[10px] text-ink-muted font-medium mt-1.5">
+                  <span>1 Hari (Rp1rb)</span>
+                  <span>7 Hari (Rp5rb)</span>
+                  <span>15 Hari (Rp10rb)</span>
+                </div>
+              </div>
+
+              <!-- Quick Preset Buttons -->
+              <div class="flex items-center gap-1.5 pt-0.5 flex-wrap">
+                <button
+                  v-for="preset in boostPresetDays"
+                  :key="preset"
+                  type="button"
+                  @click="selectBoostPreset(preset)"
+                  class="px-2.5 py-1 text-[10px] font-semibold rounded-xs border transition-colors cursor-pointer"
+                  :class="
+                    isBoostedSelected && boostDurationDays === preset
+                      ? 'bg-primary text-white border-primary'
+                      : 'bg-canvas text-ink border-border hover:border-primary/50'
+                  "
+                >
+                  {{ preset }} Hari · {{ formatRupiah(calculateMarketplaceBoostPrice(preset)) }}
+                </button>
+              </div>
             </div>
-          </label>
+          </div>
 
           <div class="flex items-center gap-3 pt-2">
             <button
@@ -980,7 +1234,13 @@ function formatRupiah(num: number) {
               class="bg-primary hover:bg-primary-hover text-white font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
             >
               <Loader2 v-if="isSubmitting" class="w-3.5 h-3.5 animate-spin" />
-              <span>Pasang Sekarang</span>
+              <span>
+                {{
+                  isBoostedSelected
+                    ? `Pasang & Bayar Boost (${formatRupiah(selectedBoostPrice)})`
+                    : 'Pasang Sekarang'
+                }}
+              </span>
             </button>
             <button
               type="button"
@@ -993,5 +1253,48 @@ function formatRupiah(num: number) {
         </form>
       </div>
     </div>
+
+    <!-- MODAL LAPORKAN LISTING MARKETPLACE -->
+    <ReportPostModal
+      :open="isReportModalOpen"
+      :post-id="reportingProduct?.id || ''"
+      :post-snippet="reportingProduct?.title || ''"
+      category-label="Listing Marketplace"
+      @close="isReportModalOpen = false"
+      @reported="handleListingReported"
+    />
   </div>
 </template>
+
+<style scoped>
+.boost-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: #284DB0;
+  border: 2.5px solid #FFFEFA;
+  box-shadow: 0 1px 4px rgba(32, 33, 31, 0.35);
+  cursor: grab;
+  transition: transform 0.12s ease;
+}
+.boost-range-slider::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  transform: scale(1.12);
+}
+.boost-range-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: #284DB0;
+  border: 2.5px solid #FFFEFA;
+  box-shadow: 0 1px 4px rgba(32, 33, 31, 0.35);
+  cursor: grab;
+  transition: transform 0.12s ease;
+}
+.boost-range-slider::-moz-range-thumb:active {
+  cursor: grabbing;
+  transform: scale(1.12);
+}
+</style>

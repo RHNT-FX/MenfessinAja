@@ -68,9 +68,9 @@ const faqs = [
     a: 'Sistem kami menggunakan kecerdasan buatan Juan Router AI NLP untuk menganalisis setiap pesan sebelum tayang. Jika konten terindikasi mengandung ujaran kebencian, kata makian kasar ekstrem, ancaman fisik, pelecehan, atau upaya pembocoran rahasia (doxxing) dengan skor AI ≥ 0.70, postingan otomatis ditahan agar tidak merugikan civitas kampus dan harus disetujui admin terlebih dahulu.'
   },
   {
-    q: 'Bagaimana cara kerja Superchat / Pinned Post?',
+    q: 'Bagaimana cara kerja Superchat Menfess & Boost Listing Marketplace?',
     category: 'Fitur',
-    a: 'Superchat / Pinned Post adalah fitur penyematan menfess di posisi teratas linimasa selama 24 jam. Pembayaran dilakukan secara praktis menggunakan QRIS dinamis via Midtrans Snap. Konten yang disematkan tetap wajib mematuhi pedoman komunitas.'
+    a: 'Superchat menyematkan menfess Anda di urutan teratas linimasa selama 24 jam (Rp5.000); setelah melewati 24 jam, kiriman otomatis kembali menjadi menfess biasa. Di Marketplace, Anda dapat menggeser pilihan durasi Boost Listing mulai dari 1 hari (Rp1.000) hingga maksimal 15 hari (Rp10.000) via QRIS Midtrans Snap; setelah masa boost berakhir, iklan otomatis kembali menjadi listing reguler.'
   },
   {
     q: 'Bagaimana cara transaksi di Marketplace?',

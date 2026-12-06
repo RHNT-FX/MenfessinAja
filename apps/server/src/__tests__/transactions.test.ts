@@ -3,6 +3,10 @@
 // Memverifikasi FR-004, FR-005, NFR-003, dan SDD 4.4
 // =====================================================================
 
+import {
+  calculateMarketplaceBoostPrice,
+  DAY_MS
+} from '@menfessin-aja/shared';
 import { Hono } from 'hono';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ENV } from '../config/env.js';
@@ -301,9 +305,143 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
       expect(simJson.data.status).toBe('settlement');
       expect(simJson.data.isBoosted).toBe(true);
 
-      // Verifikasi postingan langsung ter-boost!
+      // Verifikasi postingan langsung ter-boost beserta batas aktif 24 jam!
       const verifiedPost = await PostRepository.findById(unboostedPost.id);
       expect(verifiedPost?.is_boosted).toBe(true);
+      expect(verifiedPost?.extra_meta?.boost_duration_days).toBe(1);
+      expect(typeof verifiedPost?.extra_meta?.boost_expires_at).toBe('string');
+    });
+  });
+
+  describe('5. Durasi Boost Marketplace (1-15 Hari) & Kedaluwarsa Otomatis 24 Jam / N Hari', () => {
+    it('menghitung tarif slider Boost Marketplace secara akurat (1 hari = Rp1.000 s/d 15 hari = Rp10.000)', () => {
+      expect(calculateMarketplaceBoostPrice(1)).toBe(1000);
+      expect(calculateMarketplaceBoostPrice(7)).toBe(5000);
+      expect(calculateMarketplaceBoostPrice(15)).toBe(10000);
+      expect(calculateMarketplaceBoostPrice(0)).toBe(1000);
+      expect(calculateMarketplaceBoostPrice(99)).toBe(10000);
+
+      let prev = 0;
+      for (let d = 1; d <= 15; d++) {
+        const p = calculateMarketplaceBoostPrice(d);
+        expect(p).toBeGreaterThanOrEqual(prev);
+        expect(p % 500).toBe(0);
+        prev = p;
+      }
+    });
+
+    it('menentukan harga otoritatif di backend sesuai duration_days (1 hari = 1k, 15 hari = 10k) dan menyetel masa aktif 15 hari', async () => {
+      const mktPost = await PostRepository.create({
+        user_id: memberUser.id,
+        kategori: 'marketplace',
+        teks_konten: 'Laptop bekas mulus siap pakai kuliah',
+        status: 'pending_payment',
+        ai_score: 0.01,
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: {
+          judul: 'Laptop Kuliah',
+          harga: 3500000,
+          whatsapp: '081234567890'
+        }
+      });
+
+      // Uji 1 hari -> Rp1.000
+      const res1 = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`
+        },
+        body: JSON.stringify({
+          post_id: mktPost.id,
+          feature_type: 'boost_listing',
+          duration_days: 1,
+          gross_amount: 99999 // Harus diabaikan dan dihitung resmi jadi Rp1.000
+        })
+      });
+      expect(res1.status).toBe(201);
+      const json1 = await res1.json();
+      expect(json1.data.grossAmount).toBe(1000);
+      expect(json1.data.durationDays).toBe(1);
+
+      // Uji 15 hari -> Rp10.000 + simulasi lunas
+      const res15 = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`
+        },
+        body: JSON.stringify({
+          post_id: mktPost.id,
+          feature_type: 'boost_listing',
+          duration_days: 15,
+          gross_amount: 500 // Harus tetap Rp10.000 dari server
+        })
+      });
+      expect(res15.status).toBe(201);
+      const json15 = await res15.json();
+      expect(json15.data.grossAmount).toBe(10000);
+      expect(json15.data.durationDays).toBe(15);
+
+      const beforeSim = Date.now();
+      const simRes = await app.request(`/api/transactions/${json15.data.orderId}/simulate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${memberToken}` }
+      });
+      expect(simRes.status).toBe(200);
+
+      const boostedMkt = await PostRepository.findById(mktPost.id);
+      expect(boostedMkt?.is_boosted).toBe(true);
+      expect(boostedMkt?.extra_meta?.judul).toBe('Laptop Kuliah');
+      expect(boostedMkt?.extra_meta?.boost_duration_days).toBe(15);
+      const expiresMs = Date.parse(String(boostedMkt?.extra_meta?.boost_expires_at));
+      expect(expiresMs).toBeGreaterThanOrEqual(beforeSim + 15 * DAY_MS - 5000);
+    });
+
+    it('otomatis mengubah Superchat yang lewat 24 jam dan Boost Marketplace yang kedaluwarsa kembali menjadi kiriman biasa', async () => {
+      const expiredSuperchat = await PostRepository.create({
+        user_id: memberUser.id,
+        kategori: 'menfess',
+        teks_konten: 'Superchat lama yang sudah lewat 25 jam',
+        status: 'approved',
+        ai_score: 0.02,
+        is_boosted: true,
+        upvotes_count: 0,
+        extra_meta: {
+          category_pill: 'Curhat',
+          is_superchat: true,
+          boost_duration_days: 1,
+          boost_expires_at: new Date(Date.now() - 60 * 60 * 1000).toISOString()
+        }
+      });
+
+      const expiredBoostMarket = await PostRepository.create({
+        user_id: memberUser.id,
+        kategori: 'marketplace',
+        teks_konten: 'Iklan boost yang sudah habis masa aktifnya',
+        status: 'approved',
+        ai_score: 0.01,
+        is_boosted: true,
+        upvotes_count: 0,
+        extra_meta: {
+          judul: 'Meja Belajar',
+          harga: 150000,
+          boost_duration_days: 3,
+          boost_expires_at: new Date(Date.now() - 5 * 60 * 1000).toISOString()
+        }
+      });
+
+      // Saat daftar diambil, keduanya harus otomatis turun menjadi postingan biasa (is_boosted = false)
+      const menfessFeed = await PostRepository.findAll({ kategori: 'menfess', limit: 50 });
+      const foundMenfess = menfessFeed.posts.find((p) => p.id === expiredSuperchat.id);
+      expect(foundMenfess).toBeDefined();
+      expect(foundMenfess?.is_boosted).toBe(false);
+
+      const marketFeed = await PostRepository.findAll({ kategori: 'marketplace', limit: 50 });
+      const foundMarket = marketFeed.posts.find((p) => p.id === expiredBoostMarket.id);
+      expect(foundMarket).toBeDefined();
+      expect(foundMarket?.is_boosted).toBe(false);
     });
   });
 });

@@ -21,7 +21,8 @@ export class TransactionController {
       const body = await c.req.json();
       const postId = body.post_id;
       const featureType = body.feature_type === 'boost_listing' ? 'boost_listing' : 'superchat';
-      const grossAmount = Number(body.gross_amount) || 5000;
+      const grossAmount = body.gross_amount !== undefined ? Number(body.gross_amount) : undefined;
+      const durationDays = body.duration_days !== undefined ? Number(body.duration_days) : undefined;
 
       if (!postId) {
         return c.json({ success: false, error: 'post_id wajib disertakan' }, 400);
@@ -32,7 +33,8 @@ export class TransactionController {
         userEmail: user.email,
         postId,
         featureType,
-        grossAmount
+        grossAmount,
+        durationDays
       });
 
       return c.json(

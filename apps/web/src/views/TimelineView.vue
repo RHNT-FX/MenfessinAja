@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import { compressImageToWebp } from '@/utils/imageCompressor';
 import { MENFESS_TOPICS, findTopicByAny, getPostTopicKey, normalizeTopicKey } from '@/utils/topics';
-import type { Comment } from '@menfessin-aja/shared';
+import {
+  computeBoostExpiresAt,
+  formatRemainingBoostTime,
+  isPostBoostActive,
+  SUPERCHAT_PRICE,
+  type Comment
+} from '@menfessin-aja/shared';
 import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  Clock,
+  Flag,
   Image as ImageIcon,
   Loader2,
   MessageSquare,
@@ -21,7 +30,7 @@ import {
   X,
   Zap
 } from 'lucide-vue-next';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 interface FeedPost {
@@ -39,6 +48,9 @@ interface FeedPost {
   extra_meta?: {
     category_pill?: string;
     is_superchat?: boolean;
+    boost_duration_days?: number;
+    boosted_at?: string | null;
+    boost_expires_at?: string | null;
     [key: string]: unknown;
   };
   created_at: string;
@@ -54,6 +66,31 @@ const isLoading = ref(false);
 const errorMsg = ref('');
 const activeTab = ref<'terbaru' | 'populer'>('terbaru');
 const selectedTopic = ref('Semua cerita');
+const nowMs = ref(Date.now());
+let expiryTimer: ReturnType<typeof setInterval> | null = null;
+
+function isSuperchatActive(post: FeedPost): boolean {
+  return isPostBoostActive(post, nowMs.value);
+}
+
+function getSuperchatRemainingLabel(post: FeedPost): string {
+  return formatRemainingBoostTime(post, nowMs.value);
+}
+
+function buildActivatedSuperchatPost(post: FeedPost, boostExpiresAt?: string | null): FeedPost {
+  const nowIso = new Date().toISOString();
+  return {
+    ...post,
+    is_boosted: true,
+    extra_meta: {
+      ...(post.extra_meta || {}),
+      is_superchat: true,
+      boost_duration_days: 1,
+      boosted_at: nowIso,
+      boost_expires_at: boostExpiresAt || computeBoostExpiresAt(1)
+    }
+  };
+}
 
 // Compose modal state
 const isCreateOpen = ref(false);
@@ -169,16 +206,15 @@ function startStatusPolling(orderId: string, postId: string) {
         }
         if (pendingCreatedPost.value) {
           const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
-          posts.value.unshift({
-            ...pendingCreatedPost.value,
-            is_boosted: true
-          });
+          posts.value.unshift(
+            buildActivatedSuperchatPost(pendingCreatedPost.value, res.data?.boostExpiresAt)
+          );
           pendingCreatedPost.value = null;
           ensurePublishedPostVisible(publishedPill);
         } else {
-          const targetPost = posts.value.find((p) => p.id === postId);
-          if (targetPost) {
-            targetPost.is_boosted = true;
+          const idx = posts.value.findIndex((p) => p.id === postId);
+          if (idx !== -1) {
+            posts.value[idx] = buildActivatedSuperchatPost(posts.value[idx], res.data?.boostExpiresAt);
           }
         }
         stopStatusPolling();
@@ -220,15 +256,14 @@ async function triggerSnapPay(tokenToUse?: string) {
           if (activeCheckout.value) activeCheckout.value.status = 'settlement';
           if (pendingCreatedPost.value) {
             const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
-            posts.value.unshift({
-              ...pendingCreatedPost.value,
-              is_boosted: true
-            });
+            posts.value.unshift(buildActivatedSuperchatPost(pendingCreatedPost.value));
             pendingCreatedPost.value = null;
             ensurePublishedPostVisible(publishedPill);
           } else {
-            const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
-            if (targetPost) targetPost.is_boosted = true;
+            const idx = posts.value.findIndex((p) => p.id === activeCheckout.value?.postId);
+            if (idx !== -1) {
+              posts.value[idx] = buildActivatedSuperchatPost(posts.value[idx]);
+            }
           }
           stopStatusPolling();
           composeResult.value = {
@@ -284,16 +319,15 @@ async function handleSimulatePayment() {
       activeCheckout.value.status = 'settlement';
       if (pendingCreatedPost.value) {
         const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
-        posts.value.unshift({
-          ...pendingCreatedPost.value,
-          is_boosted: true
-        });
+        posts.value.unshift(
+          buildActivatedSuperchatPost(pendingCreatedPost.value, res.data?.boostExpiresAt)
+        );
         pendingCreatedPost.value = null;
         ensurePublishedPostVisible(publishedPill);
       } else {
-        const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
-        if (targetPost) {
-          targetPost.is_boosted = true;
+        const idx = posts.value.findIndex((p) => p.id === activeCheckout.value?.postId);
+        if (idx !== -1) {
+          posts.value[idx] = buildActivatedSuperchatPost(posts.value[idx], res.data?.boostExpiresAt);
         }
       }
       stopStatusPolling();
@@ -417,6 +451,17 @@ const isSubmittingComment = ref(false);
 
 onMounted(() => {
   loadPosts();
+  expiryTimer = setInterval(() => {
+    nowMs.value = Date.now();
+  }, 60000);
+});
+
+onUnmounted(() => {
+  stopStatusPolling();
+  if (expiryTimer) {
+    clearInterval(expiryTimer);
+    expiryTimer = null;
+  }
 });
 
 async function loadPosts() {
@@ -487,17 +532,21 @@ const displayedPosts = computed(() => {
     list = list.filter((p) => getPostTopicKey(p.extra_meta?.category_pill) === filterKey);
   }
 
-  // Tab sort
+  // Tab sort (Superchat hanya disematkan selama masih aktif <= 24 jam)
   if (activeTab.value === 'populer') {
     list.sort((a, b) => {
-      if (a.is_boosted && !b.is_boosted) return -1;
-      if (!a.is_boosted && b.is_boosted) return 1;
+      const aActive = isSuperchatActive(a);
+      const bActive = isSuperchatActive(b);
+      if (aActive && !bActive) return -1;
+      if (!aActive && bActive) return 1;
       return (b.upvotes_count || 0) - (a.upvotes_count || 0);
     });
   } else {
     list.sort((a, b) => {
-      if (a.is_boosted && !b.is_boosted) return -1;
-      if (!a.is_boosted && b.is_boosted) return 1;
+      const aActive = isSuperchatActive(a);
+      const bActive = isSuperchatActive(b);
+      if (aActive && !bActive) return -1;
+      if (!aActive && bActive) return 1;
       const timeB = b?.created_at ? new Date(b.created_at).getTime() : 0;
       const timeA = a?.created_at ? new Date(a.created_at).getTime() : 0;
       return (isNaN(timeB) ? 0 : timeB) - (isNaN(timeA) ? 0 : timeA);
@@ -656,7 +705,8 @@ async function handleSubmitPost() {
           body: JSON.stringify({
             post_id: postObj.id,
             feature_type: 'superchat',
-            gross_amount: 5000
+            gross_amount: SUPERCHAT_PRICE,
+            duration_days: 1
           })
         });
 
@@ -769,6 +819,26 @@ function formatRelativeTime(dateStr?: string): string {
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return `${hours} jam lalu`;
   return `${Math.floor(hours / 24)} hari lalu`;
+}
+
+// Report Menfess Modal State
+const isReportModalOpen = ref(false);
+const reportingPost = ref<FeedPost | null>(null);
+const reportedPostIds = ref<Set<string>>(new Set());
+
+function openReportModal(post: FeedPost) {
+  if (!authStore.isAuthenticated) {
+    router.push('/login');
+    return;
+  }
+  reportingPost.value = post;
+  isReportModalOpen.value = true;
+}
+
+function handlePostReported(postId: string) {
+  const next = new Set(reportedPostIds.value);
+  next.add(postId);
+  reportedPostIds.value = next;
 }
 </script>
 
@@ -910,16 +980,23 @@ function formatRelativeTime(dateStr?: string): string {
           :key="post.id"
           class="p-5 sm:p-6 transition-all rounded-sm border"
           :class="[
-            post.is_boosted
+            isSuperchatActive(post)
               ? 'bg-primary-soft border-primary/20 border-t-2 border-t-primary'
               : 'bg-surface border-border hover:border-ink/30'
           ]"
         >
-          <!-- Superchat Banner (Sesuai Figma) -->
-          <div v-if="post.is_boosted" class="flex items-center justify-between pb-3 mb-2 border-b border-primary/10">
+          <!-- Superchat Banner (Aktif 24 Jam, setelah itu otomatis jadi chat biasa) -->
+          <div v-if="isSuperchatActive(post)" class="flex items-center justify-between gap-2 pb-3 mb-2 border-b border-primary/10">
             <span class="text-[11px] font-bold tracking-wider text-primary flex items-center gap-1.5 uppercase">
               <Sparkles class="w-3.5 h-3.5" />
-              SUPERCHAT / PINNED POST BERBAYAR
+              SUPERCHAT / PINNED POST (24 JAM)
+            </span>
+            <span
+              v-if="getSuperchatRemainingLabel(post)"
+              class="text-[10px] font-semibold text-primary/80 flex items-center gap-1 shrink-0"
+            >
+              <Clock class="w-3 h-3" />
+              <span>{{ getSuperchatRemainingLabel(post) }}</span>
             </span>
           </div>
 
@@ -981,8 +1058,18 @@ function formatRelativeTime(dateStr?: string): string {
             </div>
 
             <!-- Report Link -->
-            <button class="text-[11px] text-ink-muted hover:text-ink transition-colors">
-              Laporkan
+            <button
+              type="button"
+              @click="openReportModal(post)"
+              class="text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+              :class="
+                reportedPostIds.has(post.id)
+                  ? 'text-emerald-700 font-semibold'
+                  : 'text-ink-muted hover:text-red-700'
+              "
+            >
+              <Flag class="w-3 h-3" />
+              <span>{{ reportedPostIds.has(post.id) ? 'Dilaporkan' : 'Laporkan' }}</span>
             </button>
           </div>
         </article>
@@ -1223,7 +1310,7 @@ function formatRelativeTime(dateStr?: string): string {
                   </span>
                 </div>
                 <div class="text-ink-muted text-[11px] mt-0.5 leading-normal">
-                  Disematkan di urutan teratas feed selama 24 jam. Pembayaran QRIS Midtrans diproses saat tombol Kirim ditekan.
+                  Disematkan di urutan teratas feed selama 24 jam, lalu otomatis kembali menjadi menfess biasa. Pembayaran QRIS Midtrans diproses saat tombol Kirim ditekan.
                 </div>
               </div>
             </label>
@@ -1519,5 +1606,15 @@ function formatRelativeTime(dateStr?: string): string {
         </div>
       </div>
     </div>
+
+    <!-- MODAL LAPORKAN MENFESS -->
+    <ReportPostModal
+      :open="isReportModalOpen"
+      :post-id="reportingPost?.id || ''"
+      :post-snippet="reportingPost?.teks_konten || ''"
+      category-label="Menfess"
+      @close="isReportModalOpen = false"
+      @reported="handlePostReported"
+    />
   </div>
 </template>

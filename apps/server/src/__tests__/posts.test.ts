@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { postsRouter } from '../routes/posts.routes.js';
+import { AdminService } from '../services/admin.service.js';
 import { AuthService } from '../services/auth.service.js';
 
 describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-002)', () => {
@@ -162,6 +163,60 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(json.success).toBe(true);
       expect(Array.isArray(json.data)).toBe(true);
       expect(json.data.length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('POST /api/posts/:id/report (Laporkan Kiriman)', () => {
+    const targetPostId = '10000000-0000-0000-0000-000000000001';
+
+    it('menolak pelaporan jika belum login (401 Unauthorized)', async () => {
+      const res = await app.request(`/api/posts/${targetPostId}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ alasan_kategori: 'doxxing' }),
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it('berhasil melaporkan menfess dan memasukkannya ke antrean moderasi admin', async () => {
+      const res = await app.request(`/api/posts/${targetPostId}/report`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          alasan_kategori: 'doxxing',
+          detail: 'Menyebarkan nomor 081234567890 tanpa izin',
+        }),
+      });
+
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.success).toBe(true);
+      expect(json.data.reportsCount).toBe(1);
+
+      // Pastikan muncul di antrean moderasi Admin
+      const queue = await AdminService.getFlaggedQueue();
+      const inQueue = queue.find((p) => p.id === targetPostId);
+      expect(inQueue).toBeDefined();
+      expect(inQueue?.extra_meta?.reports_count).toBe(1);
+      expect(inQueue?.extra_meta?.user_reports?.[0]?.detail).toContain('0812****90');
+    });
+
+    it('mencegah pengguna yang sama melaporkan kiriman yang sama berulang kali (400)', async () => {
+      const dupRes = await app.request(`/api/posts/${targetPostId}/report`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({ alasan_kategori: 'penipuan_spam' }),
+      });
+
+      expect(dupRes.status).toBe(400);
+      const json = await dupRes.json();
+      expect(json.success).toBe(false);
     });
   });
 });

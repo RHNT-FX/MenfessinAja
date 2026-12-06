@@ -11,10 +11,32 @@ interface User {
 }
 type PostCategory = 'menfess' | 'marketplace' | 'lost_found';
 type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold' | 'pending_payment';
+interface PostUserReport {
+    user_id: string;
+    user_email?: string;
+    reason_category: string;
+    reason_label: string;
+    detail?: string;
+    created_at: string;
+}
 interface PostExtraMeta {
+    category_pill?: string;
+    is_superchat?: boolean;
+    boost_duration_days?: number;
+    boost_price?: number;
+    boosted_at?: string | null;
+    boost_expires_at?: string | null;
+    reports_count?: number;
+    reported_by_ids?: string[];
+    user_reports?: PostUserReport[];
+    pending_report_review?: boolean;
+    moderation_flags?: string[];
+    judul?: string;
     harga?: number;
     whatsapp?: string;
     kondisi?: 'baru' | 'bekas';
+    kategori_barang?: string;
+    status_barang?: string;
     tipe_laporan?: 'hilang' | 'ditemukan';
     lokasi?: string;
     tanggal_kejadian?: string;
@@ -116,16 +138,16 @@ declare const CreateMarketplaceSchema: z.ZodObject<{
     kondisi: z.ZodDefault<z.ZodEnum<["baru", "bekas"]>>;
     media_url: z.ZodString;
 }, "strip", z.ZodTypeAny, {
+    judul: string;
     harga: number;
     whatsapp: string;
     kondisi: "baru" | "bekas";
-    judul: string;
     deskripsi: string;
     media_url: string;
 }, {
+    judul: string;
     harga: number;
     whatsapp: string;
-    judul: string;
     deskripsi: string;
     media_url: string;
     kondisi?: "baru" | "bekas" | undefined;
@@ -138,16 +160,16 @@ declare const CreateLostFoundSchema: z.ZodObject<{
     whatsapp: z.ZodOptional<z.ZodString>;
     media_url: z.ZodNullable<z.ZodOptional<z.ZodString>>;
 }, "strip", z.ZodTypeAny, {
+    judul: string;
     tipe_laporan: "hilang" | "ditemukan";
     lokasi: string;
-    judul: string;
     deskripsi: string;
     whatsapp?: string | undefined;
     media_url?: string | null | undefined;
 }, {
+    judul: string;
     tipe_laporan: "hilang" | "ditemukan";
     lokasi: string;
-    judul: string;
     deskripsi: string;
     whatsapp?: string | undefined;
     media_url?: string | null | undefined;
@@ -159,18 +181,33 @@ declare const CreateCommentSchema: z.ZodObject<{
 }, {
     isi_komentar: string;
 }>;
+declare const REPORT_REASON_CATEGORIES: readonly ["doxxing", "ujaran_kebencian", "penipuan_spam", "konten_tidak_pantas", "lainnya"];
+type ReportReasonCategory = (typeof REPORT_REASON_CATEGORIES)[number];
+declare const ReportPostSchema: z.ZodObject<{
+    alasan_kategori: z.ZodEnum<["doxxing", "ujaran_kebencian", "penipuan_spam", "konten_tidak_pantas", "lainnya"]>;
+    detail: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    alasan_kategori: "doxxing" | "ujaran_kebencian" | "penipuan_spam" | "konten_tidak_pantas" | "lainnya";
+    detail?: string | undefined;
+}, {
+    alasan_kategori: "doxxing" | "ujaran_kebencian" | "penipuan_spam" | "konten_tidak_pantas" | "lainnya";
+    detail?: string | undefined;
+}>;
 declare const CheckoutTransactionSchema: z.ZodObject<{
     post_id: z.ZodString;
     feature_type: z.ZodEnum<["superchat", "boost_listing"]>;
     gross_amount: z.ZodNumber;
+    duration_days: z.ZodOptional<z.ZodNumber>;
 }, "strip", z.ZodTypeAny, {
     post_id: string;
     feature_type: "superchat" | "boost_listing";
     gross_amount: number;
+    duration_days?: number | undefined;
 }, {
     post_id: string;
     feature_type: "superchat" | "boost_listing";
     gross_amount: number;
+    duration_days?: number | undefined;
 }>;
 declare const ModeratePostSchema: z.ZodObject<{
     post_id: z.ZodString;
@@ -220,4 +257,55 @@ declare const DeletePostSchema: z.ZodObject<{
     alasan?: string | undefined;
 }>;
 
-export { type ApiResponse, BanUserSchema, CheckoutTransactionSchema, type Comment, CreateCommentSchema, CreateLostFoundSchema, CreateMarketplaceSchema, CreateMenfessSchema, DeletePostSchema, FlagUserSchema, type LoginInput, LoginSchema, ModeratePostSchema, type ModerationLog, type PaginatedResponse, type Post, type PostCategory, type PostExtraMeta, type PostStatus, type RegisterInput, RegisterSchema, type Transaction, type TransactionStatus, UnbanUserSchema, type User, type UserRole, type UserStatus };
+declare const SUPERCHAT_PRICE = 5000;
+declare const SUPERCHAT_DURATION_DAYS = 1;
+declare const MARKETPLACE_BOOST_MIN_DAYS = 1;
+declare const MARKETPLACE_BOOST_MAX_DAYS = 15;
+declare const MARKETPLACE_BOOST_MIN_PRICE = 1000;
+declare const MARKETPLACE_BOOST_MAX_PRICE = 10000;
+declare const MINUTE_MS: number;
+declare const HOUR_MS: number;
+declare const DAY_MS: number;
+/**
+ * Memastikan durasi hari boost berada pada rentang bulat 1..15 hari.
+ */
+declare function clampBoostDays(days: unknown, fallback?: number): number;
+/**
+ * Menghitung tarif Boost Marketplace berdasarkan durasi hari (1 - 15 hari):
+ * - 1 hari  = Rp1.000
+ * - 7 hari  = Rp5.000
+ * - 15 hari = Rp10.000
+ * Dibulatkan ke kelipatan Rp500 terdekat secara monotonik.
+ */
+declare function calculateMarketplaceBoostPrice(days: number): number;
+/**
+ * Menghitung penghematan dibandingkan harga harian normal (Rp1.000/hari).
+ */
+declare function calculateMarketplaceBoostDiscount(days: number): number;
+/**
+ * Menghasilkan ISO timestamp kedaluwarsa boost berdasarkan jumlah hari (N * 24 jam).
+ */
+declare function computeBoostExpiresAt(durationDays: number, startMs?: number): string;
+interface BoostCheckTarget {
+    is_boosted?: boolean;
+    created_at?: string;
+    extra_meta?: Record<string, unknown> | null;
+}
+/**
+ * Mengambil timestamp kedaluwarsa boost (ms epoch).
+ * Mendukung field eksplisit `extra_meta.boost_expires_at` maupun fallback `created_at + durasi`
+ * untuk postingan lama yang dibuat sebelum kolom kedaluwarsa ditambahkan.
+ */
+declare function getEffectiveBoostExpiresMs(post: BoostCheckTarget | null | undefined): number | null;
+/**
+ * Mengecek apakah status Superchat / Boost masih aktif pada waktu `nowMs`.
+ * Jika sudah melewati batas waktu (24 jam untuk Superchat, N hari untuk Marketplace),
+ * mengembalikan `false` sehingga otomatis diperlakukan sebagai postingan biasa.
+ */
+declare function isPostBoostActive(post: BoostCheckTarget | null | undefined, nowMs?: number): boolean;
+/**
+ * Memformat sisa waktu aktif Superchat / Boost dalam Bahasa Indonesia singkat.
+ */
+declare function formatRemainingBoostTime(post: BoostCheckTarget | null | undefined, nowMs?: number): string;
+
+export { type ApiResponse, BanUserSchema, type BoostCheckTarget, CheckoutTransactionSchema, type Comment, CreateCommentSchema, CreateLostFoundSchema, CreateMarketplaceSchema, CreateMenfessSchema, DAY_MS, DeletePostSchema, FlagUserSchema, HOUR_MS, type LoginInput, LoginSchema, MARKETPLACE_BOOST_MAX_DAYS, MARKETPLACE_BOOST_MAX_PRICE, MARKETPLACE_BOOST_MIN_DAYS, MARKETPLACE_BOOST_MIN_PRICE, MINUTE_MS, ModeratePostSchema, type ModerationLog, type PaginatedResponse, type Post, type PostCategory, type PostExtraMeta, type PostStatus, type PostUserReport, REPORT_REASON_CATEGORIES, type RegisterInput, RegisterSchema, ReportPostSchema, type ReportReasonCategory, SUPERCHAT_DURATION_DAYS, SUPERCHAT_PRICE, type Transaction, type TransactionStatus, UnbanUserSchema, type User, type UserRole, type UserStatus, calculateMarketplaceBoostDiscount, calculateMarketplaceBoostPrice, clampBoostDays, computeBoostExpiresAt, formatRemainingBoostTime, getEffectiveBoostExpiresMs, isPostBoostActive };
