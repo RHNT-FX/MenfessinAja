@@ -4,6 +4,7 @@ import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import { compressImageToWebp } from '@/utils/imageCompressor';
+import { MENFESS_TOPICS, findTopicByAny, getPostTopicKey, normalizeTopicKey } from '@/utils/topics';
 import type { Comment } from '@menfessin-aja/shared';
 import {
   AlertTriangle,
@@ -21,7 +22,7 @@ import {
   Zap
 } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 interface FeedPost {
   id: string;
@@ -43,6 +44,7 @@ interface FeedPost {
   created_at: string;
 }
 
+const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 
@@ -166,11 +168,13 @@ function startStatusPolling(orderId: string, postId: string) {
           activeCheckout.value.status = 'settlement';
         }
         if (pendingCreatedPost.value) {
+          const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
           posts.value.unshift({
             ...pendingCreatedPost.value,
             is_boosted: true
           });
           pendingCreatedPost.value = null;
+          ensurePublishedPostVisible(publishedPill);
         } else {
           const targetPost = posts.value.find((p) => p.id === postId);
           if (targetPost) {
@@ -215,11 +219,13 @@ async function triggerSnapPay(tokenToUse?: string) {
         onSuccess: () => {
           if (activeCheckout.value) activeCheckout.value.status = 'settlement';
           if (pendingCreatedPost.value) {
+            const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
             posts.value.unshift({
               ...pendingCreatedPost.value,
               is_boosted: true
             });
             pendingCreatedPost.value = null;
+            ensurePublishedPostVisible(publishedPill);
           } else {
             const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
             if (targetPost) targetPost.is_boosted = true;
@@ -277,11 +283,13 @@ async function handleSimulatePayment() {
     if (res.success) {
       activeCheckout.value.status = 'settlement';
       if (pendingCreatedPost.value) {
+        const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
         posts.value.unshift({
           ...pendingCreatedPost.value,
           is_boosted: true
         });
         pendingCreatedPost.value = null;
+        ensurePublishedPostVisible(publishedPill);
       } else {
         const targetPost = posts.value.find((p) => p.id === activeCheckout.value?.postId);
         if (targetPost) {
@@ -316,11 +324,13 @@ async function handleKeepAsNormalPost() {
     }
   }
   if (pendingCreatedPost.value) {
+    const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
     posts.value.unshift({
       ...pendingCreatedPost.value,
       is_boosted: false
     });
     pendingCreatedPost.value = null;
+    ensurePublishedPostVisible(publishedPill);
   }
   closeCreateModal(false);
   alert('Kiriman Anda berhasil diterbitkan sebagai Menfess biasa (tanpa disematkan).');
@@ -414,7 +424,7 @@ async function loadPosts() {
   errorMsg.value = '';
   try {
     const res = await apiFetch('/api/posts', {
-      params: { kategori: 'menfess' }
+      params: { kategori: 'menfess', limit: 50 }
     });
     if (res.success && res.data?.items) {
       posts.value = res.data.items;
@@ -426,16 +436,55 @@ async function loadPosts() {
   }
 }
 
+// Sinkronisasi topik aktif dengan URL query (?topic=...)
+watch(
+  () => route.query.topic,
+  (q) => {
+    const raw = Array.isArray(q) ? q[0] : q;
+    selectedTopic.value = findTopicByAny(raw).sidebarLabel;
+  },
+  { immediate: true }
+);
+
+// Buka modal tulis menfess otomatis bila diarahkan dari sidebar halaman lain (?compose=1)
+watch(
+  () => route.query.compose,
+  (composeFlag) => {
+    if (composeFlag === '1') {
+      const nextQuery: Record<string, any> = { ...route.query };
+      delete nextQuery.compose;
+      router.replace({ path: '/', query: nextQuery });
+      handleOpenCreate();
+    }
+  },
+  { immediate: true }
+);
+
+const activeTopicObj = computed(() => findTopicByAny(selectedTopic.value));
+
+const topicCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = { '': posts.value.length };
+  for (const t of MENFESS_TOPICS) {
+    if (t.slug) counts[t.slug] = 0;
+  }
+  for (const p of posts.value) {
+    const key = getPostTopicKey(p.extra_meta?.category_pill);
+    const matched = findTopicByAny(key);
+    if (matched.slug) {
+      counts[matched.slug] = (counts[matched.slug] || 0) + 1;
+    }
+  }
+  return counts;
+});
+
 // Filtered and sorted posts
 const displayedPosts = computed(() => {
   let list = [...posts.value];
 
   // Topic filter
-  if (selectedTopic.value && selectedTopic.value !== 'Semua cerita') {
-    list = list.filter((p) => {
-      const pill = p.extra_meta?.category_pill?.toLowerCase() || '';
-      return pill.includes(selectedTopic.value.toLowerCase());
-    });
+  const filterKey = normalizeTopicKey(activeTopicObj.value.slug);
+  if (filterKey) {
+    list = list.filter((p) => getPostTopicKey(p.extra_meta?.category_pill) === filterKey);
   }
 
   // Tab sort
@@ -459,7 +508,24 @@ const displayedPosts = computed(() => {
 });
 
 function handleFilterTopic(topic: string) {
-  selectedTopic.value = topic;
+  const matched = findTopicByAny(topic);
+  selectedTopic.value = matched.sidebarLabel;
+  const nextQuery: Record<string, any> = { ...route.query };
+  if (matched.slug) {
+    nextQuery.topic = matched.slug;
+  } else {
+    delete nextQuery.topic;
+  }
+  router.replace({ path: '/', query: nextQuery });
+}
+
+function ensurePublishedPostVisible(categoryPill?: string | null) {
+  if (
+    activeTopicObj.value.slug &&
+    getPostTopicKey(categoryPill) !== normalizeTopicKey(activeTopicObj.value.slug)
+  ) {
+    handleFilterTopic('Semua cerita');
+  }
 }
 
 function handleOpenCreate() {
@@ -467,6 +533,7 @@ function handleOpenCreate() {
     router.push('/login');
     return;
   }
+  kategori.value = activeTopicObj.value.categoryValue || 'Curhat';
   isCreateOpen.value = true;
   composeResult.value = null;
   aiPreview.value = null;
@@ -560,6 +627,7 @@ async function handleSubmitPost() {
           ...postObj,
           comments_count: postObj.comments_count || 0
         });
+        ensurePublishedPostVisible(postObj.extra_meta?.category_pill || kategori.value);
       }
 
       composeResult.value = {
@@ -708,6 +776,8 @@ function formatRelativeTime(dateStr?: string): string {
   <div class="flex flex-col lg:flex-row items-start gap-6 lg:gap-8 w-full max-w-full">
     <!-- Left Sidebar (Sesuai Figma) -->
     <AppSidebar
+      :active-topic="selectedTopic"
+      :topic-counts="topicCounts"
       @open-create="handleOpenCreate"
       @filter-topic="handleFilterTopic"
     />
@@ -739,21 +809,58 @@ function formatRelativeTime(dateStr?: string): string {
         </button>
       </div>
 
+      <!-- Mobile / Tablet Topic Chips -->
+      <div class="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-2 mb-3 text-xs">
+        <button
+          v-for="t in MENFESS_TOPICS"
+          :key="t.sidebarLabel"
+          type="button"
+          @click="handleFilterTopic(t.sidebarLabel)"
+          class="px-3 py-1.5 rounded-sm whitespace-nowrap transition-colors border cursor-pointer"
+          :class="
+            activeTopicObj.slug === t.slug
+              ? 'bg-primary-soft border-primary/30 text-primary font-bold'
+              : 'bg-surface border-border text-ink-muted hover:text-ink font-medium'
+          "
+        >
+          {{ t.sidebarLabel }}
+        </button>
+      </div>
+
       <!-- Feed Sorting Tabs (Sesuai Figma) -->
       <div class="flex items-center gap-6 border-b border-border pb-2.5 mb-6 text-xs font-semibold">
         <button
           @click="activeTab = 'terbaru'"
-          class="pb-1 transition-colors relative"
+          class="pb-1 transition-colors relative cursor-pointer"
           :class="activeTab === 'terbaru' ? 'text-ink border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
         >
           Terbaru
         </button>
         <button
           @click="activeTab = 'populer'"
-          class="pb-1 transition-colors relative"
+          class="pb-1 transition-colors relative cursor-pointer"
           :class="activeTab === 'populer' ? 'text-ink border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
         >
           Populer
+        </button>
+      </div>
+
+      <!-- Active Topic Indicator Banner -->
+      <div
+        v-if="activeTopicObj.slug"
+        class="flex items-center justify-between gap-3 px-3.5 py-2.5 mb-4 bg-primary-soft border border-primary/20 rounded-sm text-xs"
+      >
+        <div class="text-ink">
+          Menampilkan topik
+          <span class="font-bold text-primary">{{ activeTopicObj.sidebarLabel }}</span>
+          <span class="text-ink-muted"> · {{ displayedPosts.length }} cerita</span>
+        </div>
+        <button
+          type="button"
+          @click="handleFilterTopic('Semua cerita')"
+          class="text-[11px] font-semibold text-primary hover:underline cursor-pointer shrink-0"
+        >
+          Tampilkan semua ×
         </button>
       </div>
 
@@ -769,8 +876,31 @@ function formatRelativeTime(dateStr?: string): string {
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="displayedPosts.length === 0" class="p-12 text-center bg-surface border border-dashed border-border rounded-sm text-xs text-ink-muted">
-        Belum ada cerita di topik ini. Jadilah yang pertama menulis menfess!
+      <div v-else-if="displayedPosts.length === 0" class="p-12 text-center bg-surface border border-dashed border-border rounded-sm text-xs text-ink-muted space-y-3">
+        <p>
+          <template v-if="activeTopicObj.slug">
+            Belum ada cerita di topik <span class="font-bold text-ink">{{ activeTopicObj.sidebarLabel }}</span>. Jadilah yang pertama menulis menfess di topik ini!
+          </template>
+          <template v-else>
+            Belum ada cerita di topik ini. Jadilah yang pertama menulis menfess!
+          </template>
+        </p>
+        <div v-if="activeTopicObj.slug" class="flex items-center justify-center gap-2 pt-1">
+          <button
+            type="button"
+            @click="handleFilterTopic('Semua cerita')"
+            class="px-3.5 py-2 bg-canvas border border-border text-ink font-semibold rounded-sm hover:bg-surface-muted transition-colors cursor-pointer"
+          >
+            Lihat semua cerita
+          </button>
+          <button
+            type="button"
+            @click="handleOpenCreate"
+            class="px-3.5 py-2 bg-primary hover:bg-primary-hover text-white font-semibold rounded-sm transition-colors cursor-pointer"
+          >
+            Tulis Menfess
+          </button>
+        </div>
       </div>
 
       <!-- Feed Items List -->
@@ -795,7 +925,13 @@ function formatRelativeTime(dateStr?: string): string {
 
           <!-- Metadata Post (Tag & Time) -->
           <div class="flex items-center justify-between text-xs mb-2">
-            <span class="font-bold text-primary">#{{ (post.extra_meta?.category_pill || 'curhat').toLowerCase().replace(/\s+/g, '') }}</span>
+            <button
+              type="button"
+              @click="handleFilterTopic(post.extra_meta?.category_pill || 'curhat')"
+              class="font-bold text-primary hover:underline cursor-pointer"
+            >
+              #{{ getPostTopicKey(post.extra_meta?.category_pill) }}
+            </button>
             <span class="text-ink-muted">Anonim · {{ formatRelativeTime(post.created_at) }}</span>
           </div>
 

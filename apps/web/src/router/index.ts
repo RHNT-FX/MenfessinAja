@@ -82,7 +82,10 @@ const router = createRouter({
       meta: { title: 'Kebijakan Privasi' }
     }
   ],
-  scrollBehavior() {
+  scrollBehavior(to, from) {
+    if (to.path === from.path) {
+      return false;
+    }
     return { top: 0 };
   }
 });
