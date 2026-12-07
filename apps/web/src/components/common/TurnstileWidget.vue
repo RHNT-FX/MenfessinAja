@@ -18,7 +18,7 @@ const props = withDefaults(
 );
 
 const envSiteKey = (import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY as string) || '';
-const effectiveSiteKey = computed(() => props.siteKey || envSiteKey || '1x00000000000000000000AA');
+const effectiveSiteKey = computed(() => props.siteKey || envSiteKey || '0x4AAAAAAGjuIe_0G4eSLjdp');
 
 const emit = defineEmits<{
   (e: 'update:modelValue', token: string): void;

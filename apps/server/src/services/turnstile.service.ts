@@ -5,16 +5,16 @@ export class TurnstileService {
    * Verifikasi token Cloudflare Turnstile (Sesuai SDD 4.2 Sequence Mengautentikasi Akun)
    */
   static async verify(token: string, remoteIp?: string): Promise<boolean> {
-    // Development / Testing bypass jika menggunakan test keys Cloudflare
+    // Bypass khusus lingkungan unit test (Vitest) atau test key resmi Cloudflare (1x...)
     if (
       ENV.NODE_ENV === 'test' ||
-      token === 'demo-turnstile-token' ||
-      token === 'cf-dummy-token' ||
-      token === 'mock-token' ||
-      token === 'test' ||
-      token.startsWith('1x') ||
       ENV.CLOUDFLARE_TURNSTILE_SECRET_KEY.startsWith('1x') ||
-      ENV.CLOUDFLARE_TURNSTILE_SECRET_KEY.startsWith('0x4AAAAAA')
+      (ENV.NODE_ENV !== 'production' &&
+        (token === 'demo-turnstile-token' ||
+          token === 'cf-dummy-token' ||
+          token === 'mock-token' ||
+          token === 'test' ||
+          token.startsWith('cf-turnstile-verified-token-')))
     ) {
       return true;
     }
