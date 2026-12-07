@@ -32,6 +32,40 @@ export interface MockPost {
 }
 
 const STORAGE_KEY_POSTS = 'menfessinaja_mock_posts';
+const STORAGE_KEY_TXNS = 'menfessinaja_mock_transactions';
+
+function getStoredTransactions(): any[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_TXNS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [
+    {
+      id: 'txn-demo-1',
+      user_id: '00000000-0000-0000-0000-000000000002',
+      user_email: 'student@menfessinaja.ac.id',
+      post_id: 'post-demo-1',
+      post_kategori: 'menfess',
+      post_snippet: 'Bismillah, semoga revisi bab 4 lancar dan bisa lulus tepat waktu...',
+      feature_type: 'superchat',
+      boost_duration_days: 1,
+      midtrans_order_id: 'ORDER-SUPERCHAT-DEMO01',
+      gross_amount: 5000,
+      status_pembayaran: 'settlement',
+      payment_type: 'qris',
+      created_at: new Date(Date.now() - 3600000).toISOString()
+    }
+  ];
+}
+
+function saveTransactions(txns: any[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY_TXNS, JSON.stringify(txns));
+  } catch {}
+}
 
 const initialPosts: MockPost[] = [
   {
@@ -693,6 +727,29 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
       ? calculateMarketplaceBoostPrice(durationDays)
       : Number(body.gross_amount) || SUPERCHAT_PRICE;
     const orderId = `ORDER-${isBoostListing ? 'BOOST_LISTING' : 'SUPERCHAT'}-${Date.now()}__${body.post_id || ''}__${durationDays}`;
+    const posts = getStoredPosts();
+    const targetPost = posts.find((p) => p.id === body.post_id);
+    const txns = getStoredTransactions();
+    txns.unshift({
+      id: 'txn-' + Date.now(),
+      user_id: '00000000-0000-0000-0000-000000000002',
+      user_email: 'student@menfessinaja.ac.id',
+      post_id: body.post_id || 'post-demo-1',
+      post_kategori: targetPost?.kategori || (isBoostListing ? 'marketplace' : 'menfess'),
+      post_snippet:
+        (targetPost?.extra_meta?.judul as string) ||
+        targetPost?.teks_konten?.slice(0, 80) ||
+        undefined,
+      feature_type: isBoostListing ? 'boost_listing' : 'superchat',
+      boost_duration_days: durationDays,
+      midtrans_order_id: orderId,
+      gross_amount: amount,
+      status_pembayaran: 'pending',
+      payment_type: 'qris',
+      created_at: new Date().toISOString()
+    });
+    saveTransactions(txns);
+
     return {
       success: true,
       data: {
@@ -708,9 +765,24 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
     };
   }
 
+  // 7.5 GET /api/transactions/:orderId/status
+  if (path.includes('/api/transactions/') && path.endsWith('/status') && method === 'GET') {
+    const orderId = decodeURIComponent(path.split('/')[3] || '');
+    const txns = getStoredTransactions();
+    const found = txns.find((t) => t.midtrans_order_id === orderId) || null;
+    return {
+      success: Boolean(found),
+      data: {
+        transaction: found,
+        isBoosted: found?.status_pembayaran === 'settlement',
+        durationDays: found?.boost_duration_days || 1
+      }
+    };
+  }
+
   // 8. POST /api/transactions/:orderId/simulate
   if (path.includes('/simulate') && method === 'POST') {
-    const orderId = path.split('/')[3];
+    const orderId = decodeURIComponent(path.split('/')[3] || '');
     const parts = orderId.split('__');
     const postId = parts[1] || '';
     const durationDays = clampBoostDays(parts[2], 1);
@@ -731,6 +803,13 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
         savePosts(posts);
       }
     }
+    const txns = getStoredTransactions();
+    const targetTxn = txns.find((t) => t.midtrans_order_id === orderId);
+    if (targetTxn) {
+      targetTxn.status_pembayaran = 'settlement';
+      targetTxn.payment_type = 'qris_simulated';
+      saveTransactions(txns);
+    }
     return {
       success: true,
       message: 'Pembayaran berhasil disimulasikan sebagai SETTLEMENT',
@@ -746,18 +825,15 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
 
   // 9. GET /api/transactions (Admin)
   if (path === '/api/transactions' && method === 'GET') {
+    const items = getStoredTransactions();
     return {
       success: true,
       data: {
-        transactions: [
-          {
-            order_id: 'ORD-1732400001',
-            user_id: '00000000-0000-0000-0000-000000000002',
-            amount: 15000,
-            status: 'settlement',
-            created_at: new Date(Date.now() - 3600000).toISOString()
-          }
-        ]
+        items,
+        total: items.length,
+        page: 1,
+        limit: 100,
+        has_more: false
       }
     };
   }

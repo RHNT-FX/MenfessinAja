@@ -25,10 +25,12 @@ import {
   Search,
   ShieldAlert,
   ShoppingBag,
+  Sparkles,
   Trash2,
   UserCheck,
   Users,
-  UserX
+  UserX,
+  Zap
 } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 
@@ -45,6 +47,8 @@ const activeSection = ref<'posts' | 'queue' | 'users' | 'logs' | 'transactions'>
 const activeCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
 const activeStatusFilter = ref<'semua' | 'approved' | 'flagged' | 'rejected' | 'resolved'>('semua');
 const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>('semua');
+const activeTxnStatusFilter = ref<'semua' | 'settlement' | 'pending' | 'failed'>('semua');
+const activeTxnFeatureFilter = ref<'semua' | 'superchat' | 'boost_listing'>('semua');
 const searchQuery = ref('');
 
 // State data riil dari backend
@@ -55,6 +59,8 @@ const usersList = ref<User[]>([]);
 const totalUsers = ref(0);
 const auditLogs = ref<(ModerationLog & { admin_email?: string; post_snippet?: string })[]>([]);
 const transactions = ref<Transaction[]>([]);
+const totalTransactions = ref(0);
+const syncingOrderId = ref<string | null>(null);
 const selectedPost = ref<AdminPost | null>(null);
 
 // Loading & Processing states
@@ -72,6 +78,7 @@ onMounted(() => {
   loadAllPosts();
   loadFlaggedQueue();
   loadAuditLogs();
+  loadTransactions();
 });
 
 // Watcher untuk tab navigation
@@ -214,14 +221,64 @@ async function loadAuditLogs() {
 async function loadTransactions() {
   isLoadingTransactions.value = true;
   try {
-    const res = await apiFetch('/api/transactions');
-    if (res.success && res.data?.items) {
-      transactions.value = res.data.items;
+    const res = await apiFetch('/api/transactions?limit=100');
+    if (res.success && res.data) {
+      const items = Array.isArray(res.data.items)
+        ? res.data.items
+        : Array.isArray(res.data.transactions)
+        ? res.data.transactions
+        : Array.isArray(res.data)
+        ? res.data
+        : [];
+      transactions.value = items;
+      totalTransactions.value = Number(res.data.total ?? items.length);
     }
-  } catch (err) {
-    console.error('Gagal memuat log transaksi:', err);
+  } catch (err: any) {
+    showFeedback('danger', err.message || 'Gagal memuat riwayat transaksi QRIS');
   } finally {
     isLoadingTransactions.value = false;
+  }
+}
+
+async function handleSyncTransaction(orderId: string) {
+  if (!orderId || syncingOrderId.value) return;
+  syncingOrderId.value = orderId;
+  try {
+    const res = await apiFetch(`/api/transactions/${encodeURIComponent(orderId)}/status`);
+    await loadTransactions();
+    const latestStatus = res.data?.transaction?.status_pembayaran;
+    if (latestStatus === 'settlement') {
+      showFeedback('success', `✓ Transaksi ${orderId} terverifikasi LUNAS dan fitur boost telah aktif.`);
+    } else if (latestStatus === 'expire' || latestStatus === 'cancel') {
+      showFeedback('info', `Status transaksi ${orderId}: ${latestStatus.toUpperCase()}.`);
+    } else {
+      showFeedback('info', `Transaksi ${orderId} masih menunggu penyelesaian pembayaran dari pengguna.`);
+    }
+  } catch (err: any) {
+    showFeedback('danger', err.message || 'Gagal menyinkronkan status transaksi');
+  } finally {
+    syncingOrderId.value = null;
+  }
+}
+
+async function handleApproveTransactionManual(orderId: string) {
+  if (!orderId || syncingOrderId.value) return;
+  if (!confirm(`Tandai transaksi ${orderId} sebagai LUNAS dan aktifkan Superchat/Boost sekarang?`)) {
+    return;
+  }
+  syncingOrderId.value = orderId;
+  try {
+    const res = await apiFetch(`/api/transactions/${encodeURIComponent(orderId)}/simulate`, {
+      method: 'POST'
+    });
+    if (res.success) {
+      await loadTransactions();
+      showFeedback('success', `✓ Transaksi ${orderId} disetujui lunas & fitur boost diaktifkan.`);
+    }
+  } catch (err: any) {
+    showFeedback('danger', err.message || 'Gagal memverifikasi transaksi secara manual');
+  } finally {
+    syncingOrderId.value = null;
   }
 }
 
@@ -434,6 +491,83 @@ const filteredFlaggedPosts = computed(() => {
   });
 });
 
+// Statistik & filter riwayat transaksi QRIS
+const txnStats = computed(() => {
+  let totalRevenue = 0;
+  let settledCount = 0;
+  let pendingCount = 0;
+  let failedCount = 0;
+
+  for (const t of transactions.value) {
+    const amount = Number(t.gross_amount || 0);
+    if (t.status_pembayaran === 'settlement') {
+      settledCount++;
+      totalRevenue += amount;
+    } else if (t.status_pembayaran === 'pending') {
+      pendingCount++;
+    } else {
+      failedCount++;
+    }
+  }
+
+  return { totalRevenue, settledCount, pendingCount, failedCount };
+});
+
+function getTxnFeatureType(txn: Transaction): 'superchat' | 'boost_listing' {
+  if (
+    txn.feature_type === 'boost_listing' ||
+    txn.post_kategori === 'marketplace' ||
+    String(txn.midtrans_order_id || '').toUpperCase().includes('BOOST')
+  ) {
+    return 'boost_listing';
+  }
+  return 'superchat';
+}
+
+const filteredTransactions = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return transactions.value.filter((txn) => {
+    if (activeTxnStatusFilter.value === 'settlement' && txn.status_pembayaran !== 'settlement') {
+      return false;
+    }
+    if (activeTxnStatusFilter.value === 'pending' && txn.status_pembayaran !== 'pending') {
+      return false;
+    }
+    if (
+      activeTxnStatusFilter.value === 'failed' &&
+      txn.status_pembayaran !== 'expire' &&
+      txn.status_pembayaran !== 'cancel'
+    ) {
+      return false;
+    }
+
+    const fType = getTxnFeatureType(txn);
+    if (activeTxnFeatureFilter.value !== 'semua' && fType !== activeTxnFeatureFilter.value) {
+      return false;
+    }
+
+    if (q) {
+      const hay = [
+        txn.midtrans_order_id,
+        txn.post_id,
+        txn.user_email,
+        txn.post_snippet,
+        txn.payment_type
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+
+    return true;
+  });
+});
+
+function formatRupiah(amount: number) {
+  return 'Rp' + Number(amount || 0).toLocaleString('id-ID');
+}
+
 function formatTime(isoStr: string) {
   if (!isoStr) return '-';
   const date = new Date(isoStr);
@@ -518,11 +652,19 @@ function formatTime(isoStr: string) {
           <!-- 5. Transaksi QRIS Midtrans -->
           <button
             @click="activeSection = 'transactions'"
-            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-sm text-left transition-colors font-medium"
+            class="w-full flex items-center justify-between px-3 py-2 rounded-sm text-left transition-colors font-medium"
             :class="activeSection === 'transactions' ? 'bg-primary-soft text-primary font-bold' : 'text-ink hover:bg-surface-muted'"
           >
-            <CreditCard class="w-4 h-4" />
-            <span>Transaksi QRIS</span>
+            <div class="flex items-center gap-2.5">
+              <CreditCard class="w-4 h-4" />
+              <span>Transaksi QRIS</span>
+            </div>
+            <span
+              v-if="transactions.length > 0"
+              class="px-1.5 py-0.2 bg-surface-muted text-ink-muted text-[10px] font-bold rounded-xs border border-border"
+            >
+              {{ transactions.length }}
+            </span>
           </button>
         </div>
       </div>
@@ -589,6 +731,12 @@ function formatTime(isoStr: string) {
               class="px-2.5 py-0.5 text-xs font-bold rounded-xs bg-slate-100 text-slate-800"
             >
               {{ totalUsers }} pengguna terdaftar
+            </span>
+            <span
+              v-else-if="activeSection === 'transactions'"
+              class="px-2.5 py-0.5 text-xs font-bold rounded-xs bg-emerald-100 text-emerald-800"
+            >
+              {{ formatRupiah(txnStats.totalRevenue) }} pendapatan lunas
             </span>
           </div>
           <p class="text-xs sm:text-sm text-ink-muted mt-1.5">
@@ -658,6 +806,8 @@ function formatTime(isoStr: string) {
           :placeholder="
             activeSection === 'users'
               ? 'Cari email pengguna... (tekan Enter)'
+              : activeSection === 'transactions'
+              ? 'Cari Order ID Midtrans, email pembayar, atau judul kiriman...'
               : 'Cari kata kunci, ID kiriman, atau penulis... (tekan Enter)'
           "
           class="w-full pl-10 pr-4 py-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink placeholder:text-ink-muted transition-colors"
@@ -1430,63 +1580,235 @@ function formatTime(isoStr: string) {
       <!-- SECTION 5: TRANSAKSI QRIS MIDTRANS -->
       <!-- ================================================================= -->
       <div v-else-if="activeSection === 'transactions'" class="space-y-4">
-        <div class="flex items-center justify-between">
-          <h3 class="font-serif text-xl text-ink font-normal flex items-center gap-2">
-            <CreditCard class="w-5 h-5 text-primary" />
-            <span>Riwayat Transaksi QRIS Midtrans</span>
-          </h3>
-          <span class="text-xs text-ink-muted">{{ transactions.length }} transaksi tercatat</span>
-        </div>
-
-        <div v-if="isLoadingTransactions" class="p-6 text-center text-xs text-ink-muted flex items-center justify-center gap-2">
-          <Loader2 class="w-4 h-4 animate-spin text-primary" />
-          <span>Memuat data transaksi...</span>
-        </div>
-
-        <div v-else-if="transactions.length === 0" class="p-6 text-center text-xs text-ink-muted bg-surface border border-border rounded-sm">
-          Belum ada transaksi pembayaran QRIS yang tercatat.
-        </div>
-
-        <div v-else class="bg-surface border border-border rounded-sm overflow-hidden text-xs">
-          <div class="grid grid-cols-12 gap-2 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
-            <div class="col-span-5">ORDER ID / POST</div>
-            <div class="col-span-3">NOMINAL</div>
-            <div class="col-span-2">STATUS</div>
-            <div class="col-span-2 text-right">WAKTU</div>
+        <!-- Ringkasan Statistik Pembayaran QRIS -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="bg-surface border border-border p-4 rounded-sm">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+              Total Pendapatan (Lunas)
+            </div>
+            <div class="text-lg sm:text-xl font-bold text-emerald-700 mt-1">
+              {{ formatRupiah(txnStats.totalRevenue) }}
+            </div>
+            <div class="text-[10px] text-ink-muted mt-0.5">
+              Akumulasi transaksi settlement
+            </div>
           </div>
 
-          <div class="divide-y divide-border">
-            <div
-              v-for="txn in transactions"
-              :key="txn.id"
-              class="grid grid-cols-12 gap-2 p-3 items-center hover:bg-canvas/40 transition-colors"
+          <div class="bg-surface border border-border p-4 rounded-sm">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+              Transaksi Lunas
+            </div>
+            <div class="text-lg sm:text-xl font-bold text-ink mt-1">
+              {{ txnStats.settledCount }}
+            </div>
+            <div class="text-[10px] text-emerald-700 font-medium mt-0.5">
+              ✓ Boost / Superchat aktif
+            </div>
+          </div>
+
+          <div class="bg-surface border border-border p-4 rounded-sm">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+              Menunggu Pembayaran
+            </div>
+            <div class="text-lg sm:text-xl font-bold text-amber-800 mt-1">
+              {{ txnStats.pendingCount }}
+            </div>
+            <div class="text-[10px] text-ink-muted mt-0.5">
+              Berstatus pending QRIS
+            </div>
+          </div>
+
+          <div class="bg-surface border border-border p-4 rounded-sm">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+              Kedaluwarsa / Batal
+            </div>
+            <div class="text-lg sm:text-xl font-bold text-slate-700 mt-1">
+              {{ txnStats.failedCount }}
+            </div>
+            <div class="text-[10px] text-ink-muted mt-0.5">
+              Expire atau dibatalkan
+            </div>
+          </div>
+        </div>
+
+        <!-- Baris Filter Status & Tipe Fitur -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface border border-border p-3 rounded-sm text-xs">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button
+              v-for="st in [
+                { key: 'semua', label: `Semua (${transactions.length})` },
+                { key: 'settlement', label: `✓ Lunas (${txnStats.settledCount})` },
+                { key: 'pending', label: `Pending (${txnStats.pendingCount})` },
+                { key: 'failed', label: `Batal/Expire (${txnStats.failedCount})` }
+              ]"
+              :key="st.key"
+              type="button"
+              @click="activeTxnStatusFilter = st.key as any"
+              class="px-2.5 py-1 rounded-xs font-semibold transition-colors cursor-pointer"
+              :class="
+                activeTxnStatusFilter === st.key
+                  ? 'bg-primary text-white'
+                  : 'bg-canvas text-ink hover:bg-surface-muted border border-border'
+              "
             >
-              <div class="col-span-5">
-                <div class="font-mono font-bold text-ink text-[11px]">{{ txn.midtrans_order_id }}</div>
-                <div class="text-[10px] text-ink-muted">Tautan Post: {{ txn.post_id?.slice(0, 8) }}...</div>
-              </div>
+              {{ st.label }}
+            </button>
+          </div>
 
-              <div class="col-span-3 font-bold text-ink">
-                Rp{{ Number(txn.gross_amount).toLocaleString('id-ID') }}
-              </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button
+              v-for="ft in [
+                { key: 'semua', label: 'Semua Fitur' },
+                { key: 'superchat', label: 'Superchat Menfess' },
+                { key: 'boost_listing', label: 'Boost Marketplace' }
+              ]"
+              :key="ft.key"
+              type="button"
+              @click="activeTxnFeatureFilter = ft.key as any"
+              class="px-2.5 py-1 rounded-xs font-medium transition-colors cursor-pointer"
+              :class="
+                activeTxnFeatureFilter === ft.key
+                  ? 'bg-ink text-white font-semibold'
+                  : 'bg-canvas text-ink-muted hover:text-ink border border-border'
+              "
+            >
+              {{ ft.label }}
+            </button>
+          </div>
+        </div>
 
-              <div class="col-span-2">
-                <span
-                  class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
-                  :class="[
-                    txn.status_pembayaran === 'settlement'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : txn.status_pembayaran === 'pending'
-                      ? 'bg-amber-100 text-amber-900'
-                      : 'bg-red-100 text-red-800'
-                  ]"
-                >
-                  {{ txn.status_pembayaran === 'settlement' ? '✓ Lunas' : txn.status_pembayaran }}
-                </span>
-              </div>
+        <div v-if="isLoadingTransactions" class="p-10 text-center text-xs text-ink-muted flex items-center justify-center gap-2 bg-surface border border-border rounded-sm">
+          <Loader2 class="w-4 h-4 animate-spin text-primary" />
+          <span>Memuat riwayat transaksi QRIS dari basis data...</span>
+        </div>
 
-              <div class="col-span-2 text-right text-[11px] text-ink-muted font-mono">
-                {{ formatTime(txn.created_at) }}
+        <div v-else-if="filteredTransactions.length === 0" class="p-10 text-center text-xs text-ink-muted bg-surface border border-dashed border-border rounded-sm space-y-1.5">
+          <CreditCard class="w-7 h-7 text-ink-muted/60 mx-auto" />
+          <div class="font-bold text-ink text-sm">Tidak ada transaksi yang cocok</div>
+          <p>
+            {{
+              transactions.length === 0
+                ? 'Belum ada transaksi pembayaran QRIS untuk Superchat maupun Boost Marketplace.'
+                : 'Coba ubah filter status, tipe fitur, atau kata kunci pencarian di atas.'
+            }}
+          </p>
+        </div>
+
+        <div v-else class="bg-surface border border-border rounded-sm overflow-x-auto text-xs">
+          <div class="min-w-[720px]">
+            <div class="grid grid-cols-12 gap-3 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
+              <div class="col-span-4">ORDER ID & PEMBAYAR</div>
+              <div class="col-span-3">FITUR & KIRIMAN</div>
+              <div class="col-span-2 text-right">NOMINAL</div>
+              <div class="col-span-3 text-right">STATUS & WAKTU</div>
+            </div>
+
+            <div class="divide-y divide-border">
+              <div
+                v-for="txn in filteredTransactions"
+                :key="txn.id || txn.midtrans_order_id"
+                class="grid grid-cols-12 gap-3 p-3.5 items-center hover:bg-canvas/40 transition-colors"
+              >
+                <!-- Kolom 1: Order ID & Pembayar -->
+                <div class="col-span-4 min-w-0">
+                  <div class="font-mono font-bold text-ink text-[11px] truncate" :title="txn.midtrans_order_id">
+                    {{ txn.midtrans_order_id }}
+                  </div>
+                  <div class="text-[11px] text-ink-muted truncate mt-0.5">
+                    {{ txn.user_email || `User ${String(txn.user_id || '').slice(0, 8)}...` }}
+                  </div>
+                  <div class="text-[10px] text-ink-muted/80 uppercase font-mono mt-0.5">
+                    Metode: {{ txn.payment_type === 'qris_simulated' ? 'QRIS (Simulasi)' : (txn.payment_type || 'QRIS').toUpperCase() }}
+                  </div>
+                </div>
+
+                <!-- Kolom 2: Fitur & Cuplikan Kiriman -->
+                <div class="col-span-3 min-w-0">
+                  <div class="flex items-center gap-1.5 mb-0.5">
+                    <span
+                      v-if="getTxnFeatureType(txn) === 'boost_listing'"
+                      class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-emerald-100 text-emerald-900 font-bold text-[10px] rounded-xs"
+                    >
+                      <ShoppingBag class="w-2.5 h-2.5" />
+                      <span>Boost {{ txn.boost_duration_days ? `${txn.boost_duration_days} Hari` : 'Marketplace' }}</span>
+                    </span>
+                    <span
+                      v-else
+                      class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-primary-soft text-primary font-bold text-[10px] rounded-xs"
+                    >
+                      <Sparkles class="w-2.5 h-2.5" />
+                      <span>Superchat 24 Jam</span>
+                    </span>
+                  </div>
+                  <div v-if="txn.post_snippet" class="text-[11px] text-ink line-clamp-1" :title="txn.post_snippet">
+                    “{{ txn.post_snippet }}”
+                  </div>
+                  <div class="text-[10px] text-ink-muted font-mono">
+                    Post ID: {{ txn.post_id ? `${txn.post_id.slice(0, 8)}...` : '-' }}
+                  </div>
+                </div>
+
+                <!-- Kolom 3: Nominal -->
+                <div class="col-span-2 text-right font-bold text-ink text-xs sm:text-sm">
+                  {{ formatRupiah(Number(txn.gross_amount)) }}
+                </div>
+
+                <!-- Kolom 4: Status, Waktu, & Tombol Sinkronisasi bila Pending -->
+                <div class="col-span-3 flex flex-col items-end gap-1">
+                  <div class="flex items-center gap-1.5">
+                    <span
+                      class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
+                      :class="[
+                        txn.status_pembayaran === 'settlement'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : txn.status_pembayaran === 'pending'
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-red-100 text-red-800'
+                      ]"
+                    >
+                      {{
+                        txn.status_pembayaran === 'settlement'
+                          ? '✓ Lunas'
+                          : txn.status_pembayaran === 'pending'
+                          ? '⏳ Pending'
+                          : txn.status_pembayaran === 'expire'
+                          ? 'Kedaluwarsa'
+                          : 'Dibatalkan'
+                      }}
+                    </span>
+                  </div>
+
+                  <div class="text-[10px] text-ink-muted font-mono">
+                    {{ formatTime(txn.created_at) }}
+                  </div>
+
+                  <!-- Tombol aksi cepat khusus transaksi pending -->
+                  <div v-if="txn.status_pembayaran === 'pending'" class="flex items-center gap-1 mt-0.5">
+                    <button
+                      type="button"
+                      @click="handleSyncTransaction(txn.midtrans_order_id)"
+                      :disabled="syncingOrderId === txn.midtrans_order_id"
+                      class="px-2 py-0.5 bg-surface border border-border hover:bg-surface-muted text-ink text-[10px] font-semibold rounded-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Cek status terbaru ke Midtrans"
+                    >
+                      <RefreshCw
+                        class="w-2.5 h-2.5"
+                        :class="{ 'animate-spin': syncingOrderId === txn.midtrans_order_id }"
+                      />
+                      <span>Cek Status</span>
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleApproveTransactionManual(txn.midtrans_order_id)"
+                      :disabled="syncingOrderId === txn.midtrans_order_id"
+                      class="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold rounded-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Verifikasi lunas & aktifkan boost"
+                    >
+                      <Zap class="w-2.5 h-2.5" />
+                      <span>Setujui</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

@@ -72,6 +72,11 @@ interface Transaction {
     status_pembayaran: TransactionStatus;
     payment_type?: string;
     created_at: string;
+    user_email?: string;
+    post_kategori?: PostCategory;
+    post_snippet?: string;
+    feature_type?: 'superchat' | 'boost_listing';
+    boost_duration_days?: number;
 }
 interface ModerationLog {
     id: string;

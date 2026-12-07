@@ -152,3 +152,60 @@ export async function createSnapTransaction(
     };
   }
 }
+
+export interface MidtransRemoteStatus {
+  transactionStatus: string;
+  fraudStatus: string;
+  paymentType: string;
+}
+
+/**
+ * Mengecek status pembayaran riil langsung ke Midtrans Core API v2
+ * Berguna jika webhook Midtrans terlambat atau saat Admin menekan tombol Sinkronkan Status.
+ */
+export async function fetchMidtransOrderStatus(
+  orderId: string
+): Promise<MidtransRemoteStatus | null> {
+  if (!orderId || ENV.NODE_ENV === 'test') return null;
+
+  const isDemoKey =
+    !ENV.MIDTRANS_SERVER_KEY ||
+    ENV.MIDTRANS_SERVER_KEY.includes('demo') ||
+    ENV.MIDTRANS_SERVER_KEY === 'SB-Mid-server-demo';
+
+  if (isDemoKey) return null;
+
+  const baseUrl = ENV.MIDTRANS_IS_PRODUCTION
+    ? 'https://api.midtrans.com'
+    : 'https://api.sandbox.midtrans.com';
+  const url = `${baseUrl}/v2/${encodeURIComponent(orderId)}/status`;
+  const authHeader = `Basic ${Buffer.from(`${ENV.MIDTRANS_SERVER_KEY}:`).toString('base64')}`;
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: authHeader
+      },
+      signal: controller.signal
+    });
+
+    clearTimeout(timeout);
+    if (!response.ok) return null;
+
+    const data = (await response.json()) as Record<string, any>;
+    if (!data || !data.transaction_status) return null;
+
+    return {
+      transactionStatus: String(data.transaction_status),
+      fraudStatus: String(data.fraud_status || ''),
+      paymentType: String(data.payment_type || 'qris')
+    };
+  } catch {
+    return null;
+  }
+}

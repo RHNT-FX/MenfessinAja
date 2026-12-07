@@ -167,10 +167,11 @@ export class TransactionController {
   static async getAll(c: Context) {
     try {
       const page = Math.max(1, Number(c.req.query('page')) || 1);
-      const limit = Math.min(50, Math.max(1, Number(c.req.query('limit')) || 20));
+      const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || 50));
+      const status = c.req.query('status') || undefined;
       const offset = (page - 1) * limit;
 
-      const result = await TransactionRepository.getAll(limit, offset);
+      const result = await TransactionRepository.getAll(limit, offset, status);
 
       return c.json({
         success: true,

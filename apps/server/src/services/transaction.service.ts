@@ -17,7 +17,11 @@ import {
 import { ENV } from '../config/env.js';
 import { PostRepository } from '../repositories/post.repository.js';
 import { TransactionRepository } from '../repositories/transaction.repository.js';
-import { createSnapTransaction, verifyMidtransSignature } from '../utils/midtrans.js';
+import {
+  createSnapTransaction,
+  fetchMidtransOrderStatus,
+  verifyMidtransSignature
+} from '../utils/midtrans.js';
 
 export interface CheckoutInput {
   userId: string;
@@ -151,13 +155,14 @@ export class TransactionService {
       itemPrice: grossAmount
     });
 
-    // 5. Simpan transaksi dengan status 'pending'
+    // 5. Simpan transaksi dengan status 'pending' (gunakan targetPostId yang valid UUID)
     await TransactionRepository.create({
       user_id: userId,
-      post_id: postId,
+      post_id: targetPostId,
       midtrans_order_id: orderId,
       gross_amount: grossAmount,
-      status_pembayaran: 'pending'
+      status_pembayaran: 'pending',
+      payment_type: 'qris'
     });
 
     return {
@@ -253,7 +258,7 @@ export class TransactionService {
   }
 
   /**
-   * Mengambil status transaksi untuk polling frontend
+   * Mengambil status transaksi untuk polling frontend & sinkronisasi langsung Midtrans Core API
    */
   static async getTransactionStatus(orderId: string): Promise<{
     transaction: Transaction | null;
@@ -261,9 +266,39 @@ export class TransactionService {
     boostExpiresAt?: string | null;
     durationDays?: number;
   }> {
-    const transaction = await TransactionRepository.findByOrderId(orderId);
+    let transaction = await TransactionRepository.findByOrderId(orderId);
     if (!transaction) {
       return { transaction: null, isBoosted: false };
+    }
+
+    // Jika masih pending, sinkronkan langsung ke Midtrans Core API (cadangan bila webhook tertunda)
+    if (transaction.status_pembayaran === 'pending') {
+      const remote = await fetchMidtransOrderStatus(orderId);
+      if (remote) {
+        if (
+          remote.transactionStatus === 'settlement' ||
+          (remote.transactionStatus === 'capture' && remote.fraudStatus === 'accept')
+        ) {
+          const updated = await TransactionRepository.updateStatus(
+            orderId,
+            'settlement',
+            remote.paymentType || 'qris'
+          );
+          if (updated) transaction = updated;
+          if (transaction.post_id) {
+            await this.activateBoostForPost(transaction.post_id);
+          }
+        } else if (['expire', 'cancel', 'deny'].includes(remote.transactionStatus)) {
+          const failedStatus: TransactionStatus =
+            remote.transactionStatus === 'expire' ? 'expire' : 'cancel';
+          const updated = await TransactionRepository.updateStatus(
+            orderId,
+            failedStatus,
+            remote.paymentType || 'qris'
+          );
+          if (updated) transaction = updated;
+        }
+      }
     }
 
     let isBoosted = false;

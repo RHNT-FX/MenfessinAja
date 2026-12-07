@@ -3,11 +3,20 @@
 // Abstraksi basis data Supabase & In-Memory Fallback untuk Transaksi QRIS
 // =====================================================================
 
-import type { Transaction, TransactionStatus } from '@menfessin-aja/shared';
+import type { PostCategory, Transaction, TransactionStatus } from '@menfessin-aja/shared';
 import { isSupabaseConfigured, supabase } from '../config/supabase.js';
+import { PostRepository } from './post.repository.js';
+import { UserRepository } from './user.repository.js';
 
 // In-memory mock store untuk pengujian dan demo offline
 const mockTransactions = new Map<string, Transaction>();
+
+function inferFeatureType(orderId: string, postKategori?: string): 'superchat' | 'boost_listing' {
+  if (postKategori === 'marketplace' || String(orderId).toUpperCase().includes('BOOST')) {
+    return 'boost_listing';
+  }
+  return 'superchat';
+}
 
 export class TransactionRepository {
   /**
@@ -22,6 +31,7 @@ export class TransactionRepository {
     const transaction: Transaction = {
       id,
       created_at,
+      payment_type: data.payment_type || 'qris',
       ...data
     };
 
@@ -36,17 +46,24 @@ export class TransactionRepository {
             post_id: data.post_id,
             midtrans_order_id: data.midtrans_order_id,
             gross_amount: data.gross_amount,
-            status_pembayaran: data.status_pembayaran
+            status_pembayaran: data.status_pembayaran,
+            payment_type: data.payment_type || 'qris'
           })
           .select()
           .single();
 
         if (!error && dbData) {
-          return {
+          const synced: Transaction = {
             ...transaction,
             id: dbData.id,
+            payment_type: dbData.payment_type || transaction.payment_type || 'qris',
             created_at: dbData.created_at
           };
+          mockTransactions.set(synced.midtrans_order_id, synced);
+          return synced;
+        }
+        if (error) {
+          console.warn('[TransactionRepository] Insert Supabase error:', error.message);
         }
       } catch (err) {
         console.warn('[TransactionRepository] Gagal menyimpan ke Supabase, menggunakan memori:', err);
@@ -57,20 +74,17 @@ export class TransactionRepository {
   }
 
   /**
-   * Mencari transaksi berdasarkan midtrans_order_id
+   * Mencari transaksi berdasarkan midtrans_order_id.
+   * Mengutamakan Supabase agar selalu sinkron lintas serverless instance.
    */
   static async findByOrderId(orderId: string): Promise<Transaction | null> {
-    if (mockTransactions.has(orderId)) {
-      return mockTransactions.get(orderId)!;
-    }
-
     if (isSupabaseConfigured) {
       try {
         const { data, error } = await supabase
           .from('transactions')
           .select('*')
           .eq('midtrans_order_id', orderId)
-          .single();
+          .maybeSingle();
 
         if (!error && data) {
           const txn: Transaction = {
@@ -80,6 +94,7 @@ export class TransactionRepository {
             midtrans_order_id: data.midtrans_order_id,
             gross_amount: Number(data.gross_amount),
             status_pembayaran: data.status_pembayaran as TransactionStatus,
+            payment_type: data.payment_type || 'qris',
             created_at: data.created_at
           };
           mockTransactions.set(orderId, txn);
@@ -90,6 +105,10 @@ export class TransactionRepository {
       }
     }
 
+    if (mockTransactions.has(orderId)) {
+      return mockTransactions.get(orderId)!;
+    }
+
     return null;
   }
 
@@ -97,6 +116,31 @@ export class TransactionRepository {
    * Mengambil daftar transaksi berdasarkan post_id
    */
   static async findByPostId(postId: string): Promise<Transaction[]> {
+    if (isSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase
+          .from('transactions')
+          .select('*')
+          .eq('post_id', postId)
+          .order('created_at', { ascending: false });
+
+        if (!error && Array.isArray(data)) {
+          return data.map((row: any) => ({
+            id: row.id,
+            user_id: row.user_id,
+            post_id: row.post_id,
+            midtrans_order_id: row.midtrans_order_id,
+            gross_amount: Number(row.gross_amount),
+            status_pembayaran: row.status_pembayaran as TransactionStatus,
+            payment_type: row.payment_type || 'qris',
+            created_at: row.created_at
+          }));
+        }
+      } catch (err) {
+        console.warn('[TransactionRepository] Query findByPostId gagal:', err);
+      }
+    }
+
     const list: Transaction[] = [];
     for (const txn of mockTransactions.values()) {
       if (txn.post_id === postId) {
@@ -126,11 +170,15 @@ export class TransactionRepository {
 
     if (isSupabaseConfigured) {
       try {
+        const updatePayload: Record<string, unknown> = {
+          status_pembayaran: status
+        };
+        if (paymentType) {
+          updatePayload.payment_type = paymentType;
+        }
         await supabase
           .from('transactions')
-          .update({
-            status_pembayaran: status
-          })
+          .update(updatePayload)
           .eq('midtrans_order_id', orderId);
       } catch (err) {
         console.warn('[TransactionRepository] Gagal update status di Supabase:', err);
@@ -141,18 +189,132 @@ export class TransactionRepository {
   }
 
   /**
-   * Mengambil semua riwayat transaksi untuk Dashboard Admin
+   * Mengambil semua riwayat transaksi QRIS untuk Dashboard Admin (Supabase + relasi user & post,
+   * dengan fallback in-memory untuk pengujian lokal).
    */
   static async getAll(
-    limit: number = 20,
-    offset: number = 0
+    limit: number = 50,
+    offset: number = 0,
+    statusFilter?: string
   ): Promise<{ items: Transaction[]; total: number }> {
-    const all = Array.from(mockTransactions.values()).sort(
-      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    if (isSupabaseConfigured) {
+      try {
+        let query = supabase
+          .from('transactions')
+          .select('*, users(email), posts(kategori, teks_konten, extra_meta)', { count: 'exact' })
+          .order('created_at', { ascending: false });
+
+        if (statusFilter && statusFilter !== 'all' && statusFilter !== 'semua') {
+          query = query.eq('status_pembayaran', statusFilter);
+        }
+
+        const { data, error, count } = await query.range(offset, offset + limit - 1);
+
+        if (!error && Array.isArray(data)) {
+          const items: Transaction[] = data.map((row: any) => {
+            const postKategori = row.posts?.kategori as PostCategory | undefined;
+            const postMeta = row.posts?.extra_meta || {};
+            const rawText =
+              postKategori === 'marketplace' && postMeta.judul
+                ? String(postMeta.judul)
+                : row.posts?.teks_konten
+                ? String(row.posts.teks_konten)
+                : '';
+
+            return {
+              id: row.id,
+              user_id: row.user_id,
+              post_id: row.post_id,
+              midtrans_order_id: row.midtrans_order_id,
+              gross_amount: Number(row.gross_amount),
+              status_pembayaran: row.status_pembayaran as TransactionStatus,
+              payment_type: row.payment_type || 'qris',
+              created_at: row.created_at,
+              user_email: row.users?.email || undefined,
+              post_kategori: postKategori,
+              post_snippet: rawText ? rawText.slice(0, 90) : undefined,
+              feature_type: inferFeatureType(row.midtrans_order_id, postKategori),
+              boost_duration_days: Number(postMeta.boost_duration_days || 1)
+            };
+          });
+
+          return {
+            items,
+            total: typeof count === 'number' ? count : items.length
+          };
+        }
+
+        // Fallback query tanpa relasi jika skema FK kustom berbeda
+        let plainQuery = supabase
+          .from('transactions')
+          .select('*', { count: 'exact' })
+          .order('created_at', { ascending: false });
+
+        if (statusFilter && statusFilter !== 'all' && statusFilter !== 'semua') {
+          plainQuery = plainQuery.eq('status_pembayaran', statusFilter);
+        }
+
+        const { data: plainData, error: plainErr, count: plainCount } = await plainQuery.range(
+          offset,
+          offset + limit - 1
+        );
+
+        if (!plainErr && Array.isArray(plainData)) {
+          const items: Transaction[] = plainData.map((row: any) => ({
+            id: row.id,
+            user_id: row.user_id,
+            post_id: row.post_id,
+            midtrans_order_id: row.midtrans_order_id,
+            gross_amount: Number(row.gross_amount),
+            status_pembayaran: row.status_pembayaran as TransactionStatus,
+            payment_type: row.payment_type || 'qris',
+            created_at: row.created_at,
+            feature_type: inferFeatureType(row.midtrans_order_id)
+          }));
+          return {
+            items,
+            total: typeof plainCount === 'number' ? plainCount : items.length
+          };
+        }
+      } catch (err) {
+        console.warn('[TransactionRepository] Gagal mengambil riwayat transaksi dari Supabase:', err);
+      }
+    }
+
+    // In-Memory Fallback (untuk test otomatis & mode pengembangan lokal)
+    let all = Array.from(mockTransactions.values());
+    if (statusFilter && statusFilter !== 'all' && statusFilter !== 'semua') {
+      all = all.filter((t) => t.status_pembayaran === statusFilter);
+    }
+    all.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+    const sliced = all.slice(offset, offset + limit);
+    const enriched: Transaction[] = await Promise.all(
+      sliced.map(async (txn) => {
+        const [user, post] = await Promise.all([
+          UserRepository.findById(txn.user_id).catch(() => null),
+          PostRepository.findById(txn.post_id).catch(() => null)
+        ]);
+        const postMeta = post?.extra_meta || {};
+        const rawSnippet =
+          post?.kategori === 'marketplace' && postMeta.judul
+            ? String(postMeta.judul)
+            : post?.teks_konten || '';
+
+        return {
+          ...txn,
+          payment_type: txn.payment_type || 'qris',
+          user_email: user?.email || txn.user_email,
+          post_kategori: post?.kategori || txn.post_kategori,
+          post_snippet: rawSnippet ? rawSnippet.slice(0, 90) : txn.post_snippet,
+          feature_type: inferFeatureType(txn.midtrans_order_id, post?.kategori),
+          boost_duration_days: Number(postMeta.boost_duration_days || 1)
+        };
+      })
     );
 
     return {
-      items: all.slice(offset, offset + limit),
+      items: enriched,
       total: all.length
     };
   }

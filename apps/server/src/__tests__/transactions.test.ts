@@ -19,6 +19,7 @@ import { generateMidtransSignature, verifyMidtransSignature } from '../utils/mid
 describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD 4.4)', () => {
   let app: Hono;
   let memberToken: string;
+  let adminToken: string;
   let memberUser: any;
   let testPost: any;
 
@@ -34,6 +35,14 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
     });
     memberToken = loginRes.token;
     memberUser = loginRes.user;
+
+    // Login sebagai admin untuk menguji riwayat transaksi admin
+    const adminLoginRes = await AuthService.login({
+      email: 'admin@menfessinaja.ac.id',
+      password: 'password123',
+      turnstile_token: 'valid-test-token'
+    });
+    adminToken = adminLoginRes.token;
 
     // Buat satu postingan uji untuk ditautkan dengan transaksi
     testPost = await PostRepository.create({
@@ -442,6 +451,40 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
       const foundMarket = marketFeed.posts.find((p) => p.id === expiredBoostMarket.id);
       expect(foundMarket).toBeDefined();
       expect(foundMarket?.is_boosted).toBe(false);
+    });
+  });
+
+  describe('6. Riwayat Transaksi QRIS Dashboard Admin (GET /api/transactions)', () => {
+    it('menolak akses daftar transaksi oleh akun member biasa (403 Forbidden)', async () => {
+      const res = await app.request('/api/transactions', {
+        headers: { Authorization: `Bearer ${memberToken}` }
+      });
+      expect(res.status).toBe(403);
+    });
+
+    it('mengembalikan riwayat transaksi QRIS lengkap beserta metadata pembayar & fitur untuk Admin', async () => {
+      const res = await app.request('/api/transactions?limit=50', {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.success).toBe(true);
+      expect(Array.isArray(json.data.items)).toBe(true);
+      expect(json.data.items.length).toBeGreaterThan(0);
+
+      const sample = json.data.items[0];
+      expect(sample.midtrans_order_id).toBeDefined();
+      expect(typeof sample.gross_amount).toBe('number');
+      expect(sample.user_email).toBe('student@menfessinaja.ac.id');
+      expect(['superchat', 'boost_listing']).toContain(sample.feature_type);
+
+      // Uji filter status settlement
+      const settledRes = await app.request('/api/transactions?status=settlement', {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+      expect(settledRes.status).toBe(200);
+      const settledJson = await settledRes.json();
+      expect(settledJson.data.items.every((t: any) => t.status_pembayaran === 'settlement')).toBe(true);
     });
   });
 });

@@ -87,6 +87,12 @@ export interface Transaction {
   status_pembayaran: TransactionStatus;
   payment_type?: string;
   created_at: string;
+  // Enriched metadata untuk Dashboard Admin
+  user_email?: string;
+  post_kategori?: PostCategory;
+  post_snippet?: string;
+  feature_type?: 'superchat' | 'boost_listing';
+  boost_duration_days?: number;
 }
 
 export interface ModerationLog {
