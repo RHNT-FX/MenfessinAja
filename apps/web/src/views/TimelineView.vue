@@ -1115,12 +1115,12 @@ function handlePostReported(postId: string) {
       </div>
     </div>
 
-    <!-- COMPOSE MODAL (Sesuai Figma 05_New_Menfess_Superchat_Desktop.png) -->
+    <!-- COMPOSE MODAL -->
     <div
       v-if="isCreateOpen"
       class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
     >
-      <div class="bg-canvas border border-border w-full max-w-4xl p-6 sm:p-8 rounded-sm shadow-2xl relative my-8">
+      <div class="bg-canvas border border-border w-full max-w-lg p-6 sm:p-8 rounded-sm shadow-2xl relative my-8">
         <!-- Close Button -->
         <button
           @click="closeCreateModal(true)"
@@ -1130,420 +1130,352 @@ function handlePostReported(postId: string) {
           <X class="w-5 h-5" />
         </button>
 
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          <!-- Left Column: Form Tulis Menfess -->
-          <div class="lg:col-span-7 space-y-4">
-            <div>
-              <div class="text-[11px] font-bold text-ink-muted tracking-wider uppercase">
-                CERITA BARU / ANGGOTA
-              </div>
-              <h2 class="font-serif text-2xl sm:text-3xl text-ink font-normal mt-1">
-                Menfessin aja.
-              </h2>
-            </div>
+        <div class="mb-4">
+          <div class="text-[10px] font-bold text-ink-muted tracking-wider uppercase">
+            CERITA BARU / ANGGOTA
+          </div>
+          <h2 class="font-serif text-2xl sm:text-3xl text-ink font-normal mt-0.5">
+            {{ activeCheckout ? 'Pembayaran Superchat' : 'Menfessin aja.' }}
+          </h2>
+        </div>
 
-            <!-- Info Box Doxxing (Sesuai Figma) -->
-            <div class="border-l-4 border-primary bg-primary-soft p-3.5 text-xs text-ink leading-relaxed">
-              <span class="font-bold text-primary block mb-0.5">Identitasmu tidak ikut tampil.</span>
-              Jangan cantumkan nama asli, nomor HP, atau NIM siapa pun. Sistem otomatis menyamarkan data pribadi dan memoderasi ujaran kebencian.
-            </div>
-
-            <!-- Kategori Selector -->
-            <div>
-              <label class="block text-xs font-semibold text-ink mb-1">Kategori *</label>
-              <select
-                v-model="kategori"
-                class="w-full p-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink font-medium"
+        <!-- TAMPILAN PEMBAYARAN SUPERCHAT JIKA SEDANG CHECKOUT -->
+        <div v-if="activeCheckout" class="space-y-4 text-xs">
+          <div class="p-3.5 bg-primary-soft border border-primary/30 rounded-sm">
+            <div class="flex items-center justify-between text-xs mb-1">
+              <span class="font-bold text-primary flex items-center gap-1.5">
+                <Sparkles class="w-4 h-4" />
+                Superchat / Pinned Post
+              </span>
+              <span
+                class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
+                :class="activeCheckout.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
               >
-                <option>Curhat</option>
-                <option>Info kampus</option>
-                <option>Akademik</option>
-                <option>Tanya</option>
-                <option>Apresiasi</option>
-              </select>
+                {{ activeCheckout.status === 'settlement' ? '✓ Lunas' : 'Menunggu Pembayaran' }}
+              </span>
             </div>
+            <p class="text-[11px] text-ink-muted leading-relaxed">
+              Draf menfess Anda telah dibuat. Selesaikan pembayaran QRIS
+              <strong>Rp{{ activeCheckout.grossAmount.toLocaleString('id-ID') }}</strong> untuk menyematkannya di urutan teratas linimasa selama
+              <strong>24 jam</strong>, setelah itu otomatis kembali menjadi menfess biasa.
+            </p>
+          </div>
 
-            <!-- Cerita Input -->
-            <div>
-              <div class="flex items-center justify-between text-xs mb-1">
-                <label class="font-semibold text-ink">Ceritamu *</label>
-                <span class="text-ink-muted text-[11px]">{{ teksKonten.length }} / 1.000 karakter</span>
-              </div>
-              <textarea
-                v-model="teksKonten"
-                rows="5"
-                placeholder="Tulis ceritamu di sini..."
-                class="w-full p-3 bg-surface border border-border text-xs font-serif rounded-sm focus:outline-none focus:border-ink leading-relaxed"
-              ></textarea>
-              <p class="text-[10px] text-ink-muted mt-1">
-                Wajib diisi. Format NIM dan nomor telepon seluler akan otomatis disamarkan demi privasi.
-              </p>
-
-              <!-- Live AI NLP & Privacy Moderation Inspector -->
+          <!-- QRIS Display Card -->
+          <div class="bg-surface border border-dashed border-border p-5 rounded-sm text-center">
+            <div class="w-36 h-36 mx-auto bg-canvas border border-border flex flex-col items-center justify-center p-2 rounded-xs shadow-xs relative">
+              <QrCode class="w-24 h-24 text-ink" />
+              <span class="text-[9px] font-bold text-ink tracking-widest mt-1">QRIS STANDAR</span>
               <div
-                v-if="aiPreview || isCheckingAi"
-                class="mt-2.5 p-3 rounded-sm border transition-all text-xs"
-                :class="aiPreview?.isSafe ? 'bg-emerald-50/50 border-emerald-300' : 'bg-amber-50/70 border-amber-300'"
+                v-if="activeCheckout.status === 'settlement'"
+                class="absolute inset-0 bg-emerald-700/95 text-white flex flex-col items-center justify-center p-2 rounded-xs"
               >
-                <div class="flex items-center justify-between font-semibold mb-1.5">
-                  <div class="flex items-center gap-1.5">
-                    <Wand2 class="w-3.5 h-3.5" :class="aiPreview?.isSafe ? 'text-emerald-700' : 'text-amber-700'" />
-                    <span class="text-[11px] font-bold text-ink">
-                      Inspeksi AI Kontekstual
-                    </span>
-                    <Loader2 v-if="isCheckingAi" class="w-3 h-3 animate-spin text-primary ml-1" />
-                  </div>
-                  <span
-                    v-if="aiPreview"
-                    class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase tracking-wider"
-                    :class="aiPreview.isSafe ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
-                  >
-                    {{ aiPreview.isSafe ? 'Lolos Otomatis' : 'Tertahan (Flagged)' }}
-                  </span>
-                </div>
-
-                <div v-if="aiPreview" class="space-y-1.5 text-[11px]">
-                  <div class="flex items-center justify-between text-ink">
-                    <span>Skor Risiko AI:</span>
-                    <span class="font-mono font-bold" :class="(aiPreview.aiScore ?? 0) >= 0.70 ? 'text-red-700' : 'text-emerald-700'">
-                      {{ (aiPreview.aiScore ?? 0).toFixed(2) }} / 1.00 {{ (aiPreview.aiScore ?? 0) >= 0.70 ? '(≥ 0.70 Ditahan Admin)' : '(< 0.70 Aman)' }}
-                    </span>
-                  </div>
-
-                  <!-- Progress Bar Skala Skor AI -->
-                  <div class="w-full bg-border/60 h-1.5 rounded-full overflow-hidden">
-                    <div
-                      class="h-full transition-all duration-300 rounded-full"
-                      :class="(aiPreview.aiScore ?? 0) >= 0.70 ? 'bg-red-600' : 'bg-emerald-600'"
-                      :style="{ width: `${Math.min(100, Math.max(5, (aiPreview.aiScore ?? 0) * 100))}%` }"
-                    ></div>
-                  </div>
-
-                  <!-- Flag Badges jika terdeteksi pelanggaran -->
-                  <div v-if="aiPreview.flags && aiPreview.flags.length > 0" class="flex flex-wrap gap-1 pt-0.5">
-                    <span
-                      v-for="fl in aiPreview.flags"
-                      :key="fl"
-                      class="px-1.5 py-0.5 bg-red-100 text-red-800 border border-red-200 rounded-xs text-[10px] font-bold uppercase"
-                    >
-                      {{ fl.replace(/_/g, ' ') }}
-                    </span>
-                  </div>
-
-                  <!-- Sanitasi Preview Info -->
-                  <div v-if="aiPreview.nimMaskedCount > 0 || aiPreview.phoneMaskedCount > 0" class="pt-1 text-emerald-800 font-medium flex items-center gap-1">
-                    <CheckCircle2 class="w-3.5 h-3.5 shrink-0 text-emerald-700" />
-                    <span>Data pribadi tersanitasi: {{ aiPreview.nimMaskedCount }} NIM & {{ aiPreview.phoneMaskedCount }} No. HP disamarkan.</span>
-                  </div>
-
-                  <!-- Reason / Flag Info -->
-                  <div
-                    v-if="aiPreview.reason"
-                    class="font-medium leading-snug"
-                    :class="aiPreview.isSafe ? 'text-emerald-800' : 'text-amber-950'"
-                  >
-                    {{ aiPreview.reason }}
-                  </div>
-                </div>
+                <CheckCircle2 class="w-8 h-8 mb-1" />
+                <span class="text-[10px] font-bold">LUNAS</span>
               </div>
             </div>
 
-            <!-- Tambahkan Foto Section (SRS 1.3.3 & NFR-001: WebP ≤100 KB) -->
-            <div>
-              <input
-                ref="fileInputRef"
-                type="file"
-                accept="image/*"
-                class="hidden"
-                @change="handleFileSelect"
-              />
-
-              <!-- Preview Image jika sudah dipilih -->
-              <div v-if="imagePreview" class="relative w-full h-40 bg-canvas border border-border rounded-sm overflow-hidden mb-2">
-                <img :src="imagePreview" alt="Preview WebP" class="w-full h-full object-cover" />
-                <button
-                  type="button"
-                  @click="removeImage"
-                  class="absolute top-2 right-2 p-1 bg-black/70 text-white rounded-full hover:bg-black transition-colors"
-                  title="Hapus foto"
-                >
-                  <X class="w-3.5 h-3.5" />
-                </button>
-                <div v-if="imageCompressionInfo" class="absolute bottom-2 left-2 px-2 py-0.5 bg-emerald-700 text-white text-[10px] font-bold rounded-xs shadow-xs">
-                  ✓ WebP • {{ imageCompressionInfo.compressedKb }} KB (Hemat {{ imageCompressionInfo.reduction }}%)
-                </div>
-              </div>
-
-              <!-- Button Tambah Foto -->
-              <div v-else class="flex items-center gap-3">
-                <button
-                  type="button"
-                  @click="triggerFileInput"
-                  :disabled="isCompressing"
-                  class="inline-flex items-center gap-1.5 px-3 py-2 bg-surface border border-border text-xs font-semibold text-ink hover:bg-surface-muted rounded-sm transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <Loader2 v-if="isCompressing" class="w-3.5 h-3.5 animate-spin text-primary" />
-                  <ImageIcon v-else class="w-3.5 h-3.5" />
-                  <span>{{ isCompressing ? 'Mengompresi ke WebP...' : 'Tambahkan foto' }}</span>
-                </button>
-                <span class="text-[10px] text-ink-muted">
-                  Opsional · Otomatis dikonversi ke WebP ≤100 KB
-                </span>
-              </div>
+            <div class="text-[11px] font-mono text-ink-muted mt-2">
+              Order ID: {{ activeCheckout.orderId }} · Durasi: <strong>24 Jam</strong> · Total: <strong>Rp{{ activeCheckout.grossAmount.toLocaleString('id-ID') }}</strong>
             </div>
-
-            <!-- Toggle Superchat Option -->
-            <label
-              class="p-3.5 bg-primary-soft border border-primary/30 rounded-sm cursor-pointer hover:border-primary transition-all flex items-start gap-3 select-none"
-              :class="{ 'opacity-60 cursor-not-allowed': Boolean(activeCheckout) }"
-            >
-              <input
-                type="checkbox"
-                v-model="isSuperchatSelected"
-                :disabled="Boolean(activeCheckout)"
-                class="accent-primary mt-1 w-4 h-4 cursor-pointer disabled:cursor-not-allowed"
-              />
-              <div class="text-xs flex-1">
-                <div class="font-bold text-primary flex items-center justify-between">
-                  <span class="flex items-center gap-1.5">
-                    <Sparkles class="w-3.5 h-3.5" />
-                    Pakai Superchat / Pinned Post (+Rp5.000)
-                  </span>
-                  <span
-                    v-if="activeCheckout?.status === 'settlement'"
-                    class="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-xs font-bold"
-                  >
-                    ✓ LUNAS
-                  </span>
-                  <span
-                    v-else-if="isSuperchatSelected"
-                    class="text-[10px] bg-primary text-white px-2 py-0.5 rounded-xs font-bold"
-                  >
-                    Dipilih (+Rp5.000)
-                  </span>
-                </div>
-                <div class="text-ink-muted text-[11px] mt-0.5 leading-normal">
-                  Disematkan di urutan teratas feed selama 24 jam, lalu otomatis kembali menjadi menfess biasa. Pembayaran QRIS Midtrans diproses saat tombol Kirim ditekan.
-                </div>
-              </div>
-            </label>
-
-            <!-- Cloudflare Turnstile Verification Widget -->
-            <TurnstileWidget v-model="turnstileToken" />
-
-            <!-- Status Alert Box -->
-            <div
-              v-if="composeResult"
-              class="p-3 rounded-sm text-xs font-semibold flex items-center gap-2"
-              :class="[
-                composeResult.flagged
-                  ? 'bg-amber-50 border border-amber-200 text-amber-900'
-                  : composeResult.success
-                  ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
-                  : 'bg-red-50 border border-red-200 text-red-800'
-              ]"
-            >
-              <AlertTriangle v-if="composeResult.flagged" class="w-4 h-4 text-amber-700 shrink-0" />
-              <CheckCircle2 v-else-if="composeResult.success" class="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>{{ composeResult.message }}</span>
-            </div>
-
-            <!-- Buttons -->
-            <div class="flex items-center gap-3 pt-2">
-              <button
-                @click="handleSubmitPost"
-                :disabled="!teksKonten.trim() || isSubmitting || isAiBusy || !turnstileToken || Boolean(activeCheckout)"
-                class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <Loader2 v-if="isSubmitting || isAiBusy || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
-                <span>
-                  {{
-                    isAiBusy
-                      ? 'Mengevaluasi AI...'
-                      : isSubmitting
-                      ? 'Mengirim Menfess...'
-                      : activeCheckout
-                      ? 'Menunggu Pembayaran Superchat...'
-                      : !turnstileToken && teksKonten.trim()
-                      ? 'Menunggu Cloudflare...'
-                      : isSuperchatSelected
-                      ? 'Kirim Menfess & Bayar Superchat'
-                      : 'Kirim Menfess'
-                  }}
-                </span>
-              </button>
-              <button
-                @click="closeCreateModal(true)"
-                class="bg-surface border border-border text-ink hover:bg-surface-muted text-xs font-semibold px-4 py-2.5 rounded-sm transition-colors cursor-pointer"
-              >
-                Batal
-              </button>
+            <div class="text-[10px] text-ink-muted mt-1">
+              Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.
             </div>
           </div>
 
-          <!-- Right Column: QRIS Panel (Sesuai Figma 05 & Midtrans Snap) -->
-          <div class="lg:col-span-5 bg-surface border border-border p-5 rounded-sm flex flex-col justify-between">
-            <div>
-              <div class="flex items-center justify-between mb-2">
-                <span
-                  class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-xs"
-                  :class="[
-                    activeCheckout?.status === 'settlement'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : activeCheckout
-                      ? 'bg-amber-100 text-amber-900'
-                      : isSuperchatSelected
-                      ? 'bg-primary-soft text-primary font-bold'
-                      : 'bg-canvas text-ink-muted border border-border'
-                  ]"
-                >
-                  {{
-                    activeCheckout?.status === 'settlement'
-                      ? '✓ Lunas (Settlement)'
-                      : activeCheckout
-                      ? 'Menunggu Pembayaran'
-                      : isSuperchatSelected
-                      ? 'Superchat Dipilih'
-                      : 'Menfess Standar'
-                  }}
-                </span>
-                <span v-if="activeCheckout" class="font-mono text-[9px] text-ink-muted truncate max-w-[140px]">
-                  {{ activeCheckout.orderId }}
-                </span>
-              </div>
+          <!-- Action Buttons when activeCheckout is pending -->
+          <div v-if="activeCheckout.status === 'pending'" class="space-y-2 pt-1">
+            <button
+              type="button"
+              @click="triggerSnapPay()"
+              :disabled="isOpeningQris"
+              class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+            >
+              <Loader2 v-if="isOpeningQris" class="w-3.5 h-3.5 animate-spin" />
+              <QrCode v-else class="w-3.5 h-3.5" />
+              <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : '📱 Buka Pop-up QRIS Midtrans' }}</span>
+            </button>
 
-              <h3 class="font-serif text-xl text-ink font-normal mb-1">
-                {{ isSuperchatSelected || activeCheckout ? 'Sematkan ceritamu.' : 'Linimasa kampus.' }}
-              </h3>
-              <p class="text-[11px] text-ink-muted leading-relaxed mb-4">
-                {{
-                  isSuperchatSelected || activeCheckout
-                    ? 'Superchat / Pinned Post. Tampil di urutan teratas linimasa selama 24 jam.'
-                    : 'Kiriman reguler tampil di feed linimasa secara anonim dan bebas biaya.'
-                }}
-              </p>
+            <button
+              type="button"
+              @click="handleSimulatePayment"
+              :disabled="isPaying"
+              class="w-full py-2 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+              title="Simulasikan pembayaran QRIS sukses untuk pengujian instan"
+            >
+              <Loader2 v-if="isPaying" class="w-3.5 h-3.5 animate-spin" />
+              <Zap v-else class="w-3.5 h-3.5" />
+              <span>{{ isPaying ? 'Memproses Webhook...' : '⚡ Simulasikan Bayar Lunas (Demo)' }}</span>
+            </button>
 
-              <div class="flex items-baseline justify-between border-t border-border pt-3 mb-4">
-                <span class="text-xs text-ink-muted">Total Pembayaran</span>
-                <span class="text-xl font-bold text-ink">
-                  Rp{{ (activeCheckout?.grossAmount || (isSuperchatSelected ? 5000 : 0)).toLocaleString('id-ID') }}
-                </span>
-              </div>
-
-              <!-- QRIS Display Box -->
-              <div class="bg-canvas border border-dashed border-border p-4 rounded-sm text-center">
-                <div class="text-[11px] font-semibold text-ink-muted mb-2">
-                  {{ activeCheckout ? 'QRIS Dinamis · Midtrans Snap' : 'Pratinjau QRIS Midtrans' }}
-                </div>
-                <div class="w-36 h-36 mx-auto bg-surface border border-border flex flex-col items-center justify-center p-2 rounded-xs shadow-xs relative">
-                  <QrCode class="w-24 h-24" :class="isSuperchatSelected || activeCheckout ? 'text-ink' : 'text-ink-muted/40'" />
-                  <span class="text-[9px] font-bold text-ink tracking-widest mt-1">QRIS STANDAR</span>
-                  <div
-                    v-if="activeCheckout?.status === 'settlement'"
-                    class="absolute inset-0 bg-emerald-700/95 text-white flex flex-col items-center justify-center p-2 rounded-xs"
-                  >
-                    <CheckCircle2 class="w-8 h-8 mb-1" />
-                    <span class="text-[10px] font-bold">LUNAS</span>
-                  </div>
-                </div>
-
-                <div class="text-[10px] text-ink-muted mt-2.5">
-                  <template v-if="activeCheckout?.status === 'settlement'">
-                    Pembayaran berhasil diverifikasi via Webhook Midtrans.
-                  </template>
-                  <template v-else-if="activeCheckout">
-                    Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.
-                  </template>
-                  <template v-else-if="isSuperchatSelected">
-                    QRIS akan aktif saat Anda menekan tombol "Kirim Menfess".
-                  </template>
-                  <template v-else>
-                    Centang "Pakai Superchat" jika ingin disematkan di teratas.
-                  </template>
-                </div>
-              </div>
-
-              <!-- Action Buttons when activeCheckout exists -->
-              <div v-if="activeCheckout && activeCheckout.status === 'pending'" class="mt-3 space-y-2">
-                <!-- Tombol Buka Pop-up QRIS Midtrans Langsung -->
+            <div class="pt-2 border-t border-border space-y-1.5">
+              <div class="text-[10px] text-ink-muted text-center">Batal bayar atau tutup pop-up?</div>
+              <div class="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  @click="triggerSnapPay()"
-                  :disabled="isOpeningQris"
-                  class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  @click="handleKeepAsNormalPost"
+                  class="py-1.5 px-2 bg-surface border border-border hover:bg-surface-muted text-ink text-[11px] font-semibold rounded-xs transition-colors text-center cursor-pointer"
                 >
-                  <Loader2 v-if="isOpeningQris" class="w-3.5 h-3.5 animate-spin" />
-                  <QrCode v-else class="w-3.5 h-3.5" />
-                  <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : '📱 Buka Pop-up QRIS Midtrans' }}</span>
+                  Tetap Kirim Biasa
                 </button>
-
-                <!-- Tombol Simulasi Bayar Offline / Live Presentation -->
                 <button
                   type="button"
-                  @click="handleSimulatePayment"
-                  :disabled="isPaying"
-                  class="w-full py-2 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-                  title="Simulasikan pembayaran QRIS sukses untuk pengujian instan"
+                  @click="handleCancelAndDeletePost"
+                  class="py-1.5 px-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 text-[11px] font-semibold rounded-xs transition-colors text-center flex items-center justify-center gap-1 cursor-pointer"
                 >
-                  <Loader2 v-if="isPaying" class="w-3.5 h-3.5 animate-spin" />
-                  <Zap v-else class="w-3.5 h-3.5" />
-                  <span>{{ isPaying ? 'Memproses Webhook...' : '⚡ Simulasikan Bayar Lunas (Demo)' }}</span>
+                  <Trash2 class="w-3 h-3" />
+                  <span>Hapus Kiriman</span>
                 </button>
-
-                <!-- Cancel / Keep as regular post options -->
-                <div class="pt-2 border-t border-border space-y-1.5">
-                  <div class="text-[10px] text-ink-muted text-center">Batal bayar atau tutup pop-up?</div>
-                  <div class="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      @click="handleKeepAsNormalPost"
-                      class="py-1.5 px-2 bg-surface border border-border hover:bg-surface-muted text-ink text-[10px] font-semibold rounded-xs transition-colors text-center"
-                      title="Tetap terbitkan sebagai menfess biasa tanpa disematkan"
-                    >
-                      Tetap Kirim Biasa
-                    </button>
-                    <button
-                      type="button"
-                      @click="handleCancelAndDeletePost"
-                      class="py-1.5 px-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 text-[10px] font-semibold rounded-xs transition-colors text-center flex items-center justify-center gap-1"
-                      title="Batalkan dan hapus kiriman ini dari linimasa"
-                    >
-                      <Trash2 class="w-3 h-3" />
-                      <span>Hapus Kiriman</span>
-                    </button>
-                  </div>
-                </div>
               </div>
+            </div>
+          </div>
 
-              <div
-                v-else-if="activeCheckout?.status === 'settlement'"
-                class="mt-3 p-2.5 bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-semibold rounded-xs flex flex-col gap-2"
-              >
+          <div
+            v-else-if="activeCheckout.status === 'settlement'"
+            class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold rounded-xs flex flex-col gap-2"
+          >
+            <div class="flex items-center gap-1.5">
+              <CheckCircle2 class="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>Superchat aktif! Postingan Anda disematkan di urutan teratas linimasa.</span>
+            </div>
+            <button
+              type="button"
+              @click="closeCreateModal(false)"
+              class="w-full py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xs transition-colors cursor-pointer"
+            >
+              Selesai & Lihat Linimasa
+            </button>
+          </div>
+        </div>
+
+        <!-- FORM TULIS MENFESS -->
+        <div v-else class="space-y-4">
+          <!-- Info Box Doxxing -->
+          <div class="border-l-4 border-primary bg-primary-soft p-3.5 text-xs text-ink leading-relaxed">
+            <span class="font-bold text-primary block mb-0.5">Identitasmu tidak ikut tampil.</span>
+            Jangan cantumkan nama asli, nomor HP, atau NIM siapa pun. Sistem otomatis menyamarkan data pribadi dan memoderasi ujaran kebencian.
+          </div>
+
+          <!-- Kategori Selector -->
+          <div>
+            <label class="block text-xs font-semibold text-ink mb-1">Kategori *</label>
+            <select
+              v-model="kategori"
+              class="w-full p-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink font-medium"
+            >
+              <option>Curhat</option>
+              <option>Info kampus</option>
+              <option>Akademik</option>
+              <option>Tanya</option>
+              <option>Apresiasi</option>
+            </select>
+          </div>
+
+          <!-- Cerita Input -->
+          <div>
+            <div class="flex items-center justify-between text-xs mb-1">
+              <label class="font-semibold text-ink">Ceritamu *</label>
+              <span class="text-ink-muted text-[11px]">{{ teksKonten.length }} / 1.000 karakter</span>
+            </div>
+            <textarea
+              v-model="teksKonten"
+              rows="5"
+              placeholder="Tulis ceritamu di sini..."
+              class="w-full p-3 bg-surface border border-border text-xs font-serif rounded-sm focus:outline-none focus:border-ink leading-relaxed"
+            ></textarea>
+            <p class="text-[10px] text-ink-muted mt-1">
+              Wajib diisi. Format NIM dan nomor telepon seluler akan otomatis disamarkan demi privasi.
+            </p>
+
+            <!-- Live AI NLP & Privacy Moderation Inspector -->
+            <div
+              v-if="aiPreview || isCheckingAi"
+              class="mt-2.5 p-3 rounded-sm border transition-all text-xs"
+              :class="aiPreview?.isSafe ? 'bg-emerald-50/50 border-emerald-300' : 'bg-amber-50/70 border-amber-300'"
+            >
+              <div class="flex items-center justify-between font-semibold mb-1.5">
                 <div class="flex items-center gap-1.5">
-                  <CheckCircle2 class="w-4 h-4 text-emerald-700 shrink-0" />
-                  <span>Superchat aktif! Postingan disematkan di posisi teratas.</span>
+                  <Wand2 class="w-3.5 h-3.5" :class="aiPreview?.isSafe ? 'text-emerald-700' : 'text-amber-700'" />
+                  <span class="text-[11px] font-bold text-ink">
+                    Inspeksi AI Kontekstual
+                  </span>
+                  <Loader2 v-if="isCheckingAi" class="w-3 h-3 animate-spin text-primary ml-1" />
                 </div>
-                <button
-                  type="button"
-                  @click="closeCreateModal"
-                  class="w-full py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xs transition-colors"
+                <span
+                  v-if="aiPreview"
+                  class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase tracking-wider"
+                  :class="aiPreview.isSafe ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
                 >
-                  Selesai & Lihat Linimasa
-                </button>
+                  {{ aiPreview.isSafe ? 'Lolos Otomatis' : 'Tertahan (Flagged)' }}
+                </span>
+              </div>
+
+              <div v-if="aiPreview" class="space-y-1.5 text-[11px]">
+                <div class="flex items-center justify-between text-ink">
+                  <span>Skor Risiko AI:</span>
+                  <span class="font-mono font-bold" :class="(aiPreview.aiScore ?? 0) >= 0.70 ? 'text-red-700' : 'text-emerald-700'">
+                    {{ (aiPreview.aiScore ?? 0).toFixed(2) }} / 1.00 {{ (aiPreview.aiScore ?? 0) >= 0.70 ? '(≥ 0.70 Ditahan Admin)' : '(< 0.70 Aman)' }}
+                  </span>
+                </div>
+
+                <!-- Progress Bar Skala Skor AI -->
+                <div class="w-full bg-border/60 h-1.5 rounded-full overflow-hidden">
+                  <div
+                    class="h-full transition-all duration-300 rounded-full"
+                    :class="(aiPreview.aiScore ?? 0) >= 0.70 ? 'bg-red-600' : 'bg-emerald-600'"
+                    :style="{ width: `${Math.min(100, Math.max(5, (aiPreview.aiScore ?? 0) * 100))}%` }"
+                  ></div>
+                </div>
+
+                <!-- Flag Badges jika terdeteksi pelanggaran -->
+                <div v-if="aiPreview.flags && aiPreview.flags.length > 0" class="flex flex-wrap gap-1 pt-0.5">
+                  <span
+                    v-for="fl in aiPreview.flags"
+                    :key="fl"
+                    class="px-1.5 py-0.5 bg-red-100 text-red-800 border border-red-200 rounded-xs text-[10px] font-bold uppercase"
+                  >
+                    {{ fl.replace(/_/g, ' ') }}
+                  </span>
+                </div>
+
+                <!-- Sanitasi Preview Info -->
+                <div v-if="aiPreview.nimMaskedCount > 0 || aiPreview.phoneMaskedCount > 0" class="pt-1 text-emerald-800 font-medium flex items-center gap-1">
+                  <CheckCircle2 class="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+                  <span>Data pribadi tersanitasi: {{ aiPreview.nimMaskedCount }} NIM & {{ aiPreview.phoneMaskedCount }} No. HP disamarkan.</span>
+                </div>
+
+                <!-- Reason / Flag Info -->
+                <div
+                  v-if="aiPreview.reason"
+                  class="font-medium leading-snug"
+                  :class="aiPreview.isSafe ? 'text-emerald-800' : 'text-amber-950'"
+                >
+                  {{ aiPreview.reason }}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tambahkan Foto Section (SRS 1.3.3 & NFR-001: WebP ≤100 KB) -->
+          <div>
+            <input
+              ref="fileInputRef"
+              type="file"
+              accept="image/*"
+              class="hidden"
+              @change="handleFileSelect"
+            />
+
+            <!-- Preview Image jika sudah dipilih -->
+            <div v-if="imagePreview" class="relative w-full h-40 bg-canvas border border-border rounded-sm overflow-hidden mb-2">
+              <img :src="imagePreview" alt="Preview WebP" class="w-full h-full object-cover" />
+              <button
+                type="button"
+                @click="removeImage"
+                class="absolute top-2 right-2 p-1 bg-black/70 text-white rounded-full hover:bg-black transition-colors"
+                title="Hapus foto"
+              >
+                <X class="w-3.5 h-3.5" />
+              </button>
+              <div v-if="imageCompressionInfo" class="absolute bottom-2 left-2 px-2 py-0.5 bg-emerald-700 text-white text-[10px] font-bold rounded-xs shadow-xs">
+                ✓ WebP • {{ imageCompressionInfo.compressedKb }} KB (Hemat {{ imageCompressionInfo.reduction }}%)
               </div>
             </div>
 
-            <div class="mt-4 pt-3 border-t border-border flex items-center justify-between text-xs">
-              <span
-                class="px-2 py-0.5 font-semibold text-[10px] rounded-xs"
-                :class="activeCheckout?.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-surface text-ink-muted border border-border'"
+            <!-- Button Tambah Foto -->
+            <div v-else class="flex items-center gap-3">
+              <button
+                type="button"
+                @click="triggerFileInput"
+                :disabled="isCompressing"
+                class="inline-flex items-center gap-1.5 px-3 py-2 bg-surface border border-border text-xs font-semibold text-ink hover:bg-surface-muted rounded-sm transition-colors cursor-pointer disabled:opacity-50"
               >
-                {{ activeCheckout?.status === 'settlement' ? 'Settlement' : isSuperchatSelected ? 'Siap Checkout' : 'Reguler' }}
-              </span>
-              <span class="text-[11px] text-ink-muted font-mono">
-                {{ isSuperchatSelected ? '24 Jam Pinned' : 'Feed Standar' }}
+                <Loader2 v-if="isCompressing" class="w-3.5 h-3.5 animate-spin text-primary" />
+                <ImageIcon v-else class="w-3.5 h-3.5" />
+                <span>{{ isCompressing ? 'Mengompresi ke WebP...' : 'Tambahkan foto' }}</span>
+              </button>
+              <span class="text-[10px] text-ink-muted">
+                Opsional · Otomatis dikonversi ke WebP ≤100 KB
               </span>
             </div>
+          </div>
+
+          <!-- Toggle Superchat Option -->
+          <label
+            class="p-3.5 bg-primary-soft border border-primary/25 rounded-sm cursor-pointer hover:border-primary transition-all flex items-start gap-2.5 select-none"
+          >
+            <input
+              type="checkbox"
+              v-model="isSuperchatSelected"
+              class="accent-primary mt-0.5 w-4 h-4 cursor-pointer"
+            />
+            <div class="text-xs flex-1">
+              <div class="font-bold text-primary flex items-center justify-between gap-2">
+                <span class="flex items-center gap-1.5">
+                  <Sparkles class="w-3.5 h-3.5" />
+                  Pakai Superchat / Pinned Post
+                </span>
+                <span
+                  class="text-[10px] font-bold px-2 py-0.5 rounded-xs"
+                  :class="isSuperchatSelected ? 'bg-primary text-white' : 'bg-surface text-primary border border-primary/20'"
+                >
+                  {{ isSuperchatSelected ? 'Aktif · 24 Jam (Rp5.000)' : '+Rp5.000 · 24 Jam' }}
+                </span>
+              </div>
+              <div class="text-ink-muted text-[11px] mt-0.5 leading-normal">
+                Disematkan di urutan teratas linimasa selama 24 jam, lalu otomatis kembali menjadi menfess biasa.
+              </div>
+            </div>
+          </label>
+
+          <!-- Cloudflare Turnstile Verification Widget -->
+          <TurnstileWidget v-model="turnstileToken" />
+
+          <!-- Status Alert Box -->
+          <div
+            v-if="composeResult"
+            class="p-3 rounded-sm text-xs font-semibold flex items-center gap-2"
+            :class="[
+              composeResult.flagged
+                ? 'bg-amber-50 border border-amber-200 text-amber-900'
+                : composeResult.success
+                ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border border-red-200 text-red-800'
+            ]"
+          >
+            <AlertTriangle v-if="composeResult.flagged" class="w-4 h-4 text-amber-700 shrink-0" />
+            <CheckCircle2 v-else-if="composeResult.success" class="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{{ composeResult.message }}</span>
+          </div>
+
+          <!-- Buttons -->
+          <div class="flex items-center gap-3 pt-2">
+            <button
+              @click="handleSubmitPost"
+              :disabled="!teksKonten.trim() || isSubmitting || isAiBusy || !turnstileToken"
+              class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Loader2 v-if="isSubmitting || isAiBusy || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
+              <span>
+                {{
+                  isAiBusy
+                    ? 'Mengevaluasi AI...'
+                    : isSubmitting
+                    ? 'Mengirim Menfess...'
+                    : !turnstileToken && teksKonten.trim()
+                    ? 'Menunggu Cloudflare...'
+                    : isSuperchatSelected
+                    ? 'Kirim & Bayar Superchat (Rp5.000)'
+                    : 'Kirim Menfess'
+                }}
+              </span>
+            </button>
+            <button
+              @click="closeCreateModal(true)"
+              class="bg-surface border border-border text-ink hover:bg-surface-muted text-xs font-semibold px-4 py-2.5 rounded-sm transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
           </div>
         </div>
       </div>
