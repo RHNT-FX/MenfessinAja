@@ -105,6 +105,10 @@ export class PostController {
       const categoryPill = typeof body.category_pill === 'string' ? body.category_pill : 'Curhat';
       const isSuperchat = Boolean(body.is_superchat);
       const mediaUrl = typeof body.media_url === 'string' ? body.media_url : null;
+      const clientAiHint =
+        body.client_ai_hint && typeof body.client_ai_hint === 'object'
+          ? body.client_ai_hint
+          : undefined;
 
       const result = await PostService.createMenfess({
         userId: user.id,
@@ -112,6 +116,7 @@ export class PostController {
         mediaUrl,
         categoryPill,
         isSuperchat,
+        clientAiHint,
       });
 
       if (result.wasFlagged) {

@@ -118,18 +118,29 @@ interface AiPreviewData {
 
 const aiPreview = ref<AiPreviewData | null>(null);
 const isCheckingAi = ref(false);
+const isAiDebouncePending = ref(false);
+const isAiBusy = computed(() => isCheckingAi.value || isAiDebouncePending.value);
 let debounceTimer: any = null;
 let latestAiCheckSeq = 0;
 
 watch(teksKonten, (newVal) => {
-  if (debounceTimer) clearTimeout(debounceTimer);
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  aiPreview.value = null;
+
   if (!newVal || newVal.trim().length < 4) {
     latestAiCheckSeq++;
-    aiPreview.value = null;
+    isAiDebouncePending.value = false;
     isCheckingAi.value = false;
     return;
   }
+
+  isAiDebouncePending.value = true;
   debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    isAiDebouncePending.value = false;
     checkAiModeration();
   }, 480);
 });
@@ -395,6 +406,13 @@ function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   isCreateOpen.value = false;
   activeCheckout.value = null;
   pendingCreatedPost.value = null;
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  isAiDebouncePending.value = false;
+  isCheckingAi.value = false;
+  aiPreview.value = null;
   teksKonten.value = '';
   isSuperchatSelected.value = false;
   turnstileToken.value = '';
@@ -629,7 +647,7 @@ async function handleVote(post: FeedPost, direction: 'up' | 'down') {
 }
 
 async function handleSubmitPost() {
-  if (!teksKonten.value.trim() || isSubmitting.value || Boolean(activeCheckout.value)) return;
+  if (!teksKonten.value.trim() || isSubmitting.value || isAiBusy.value || Boolean(activeCheckout.value)) return;
 
   if (!turnstileToken.value) {
     composeResult.value = {
@@ -644,13 +662,24 @@ async function handleSubmitPost() {
   composeResult.value = null;
 
   try {
+    const matchedPreview =
+      aiPreview.value && aiPreview.value.originalText === teksKonten.value
+        ? {
+            aiScore: aiPreview.value.aiScore,
+            isSafe: aiPreview.value.isSafe,
+            flags: aiPreview.value.flags,
+            reason: aiPreview.value.reason
+          }
+        : undefined;
+
     const res = await apiFetch('/api/posts/menfess', {
       method: 'POST',
       body: JSON.stringify({
         teks_konten: teksKonten.value,
         media_url: imagePreview.value || undefined,
         category_pill: kategori.value,
-        is_superchat: isSuperchatSelected.value
+        is_superchat: isSuperchatSelected.value,
+        client_ai_hint: matchedPreview
       })
     });
 
@@ -1323,14 +1352,16 @@ function handlePostReported(postId: string) {
             <div class="flex items-center gap-3 pt-2">
               <button
                 @click="handleSubmitPost"
-                :disabled="!teksKonten.trim() || isSubmitting || !turnstileToken || Boolean(activeCheckout)"
+                :disabled="!teksKonten.trim() || isSubmitting || isAiBusy || !turnstileToken || Boolean(activeCheckout)"
                 class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
               >
-                <Loader2 v-if="isSubmitting || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
+                <Loader2 v-if="isSubmitting || isAiBusy || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
                 <span>
                   {{
-                    isSubmitting
+                    isAiBusy
                       ? 'Mengevaluasi AI...'
+                      : isSubmitting
+                      ? 'Mengirim Menfess...'
                       : activeCheckout
                       ? 'Menunggu Pembayaran Superchat...'
                       : !turnstileToken && teksKonten.trim()

@@ -18,12 +18,20 @@ import { PostRepository, type PostWithMeta } from '../repositories/post.reposito
 import { sanitizeContent } from '../utils/sanitizer.js';
 import { AiModerationService, type ModerationResult } from './ai-moderation.service.js';
 
+export interface ClientAiHint {
+  aiScore?: number;
+  isSafe?: boolean;
+  flags?: string[];
+  reason?: string;
+}
+
 export interface CreateMenfessInput {
   userId: string;
   teksKonten: string;
   mediaUrl?: string | null;
   categoryPill?: string;
   isSuperchat?: boolean;
+  clientAiHint?: ClientAiHint;
 }
 
 export interface CreateMenfessOutput {
@@ -41,14 +49,40 @@ export class PostService {
    * Membuat postingan menfess baru melalui pipeline Sanitasi Regex dan Moderasi AI
    */
   static async createMenfess(input: CreateMenfessInput): Promise<CreateMenfessOutput> {
-    const { userId, teksKonten, mediaUrl = null, categoryPill = 'Curhat', isSuperchat = false } = input;
+    const {
+      userId,
+      teksKonten,
+      mediaUrl = null,
+      categoryPill = 'Curhat',
+      isSuperchat = false,
+      clientAiHint,
+    } = input;
 
     // 1. Tahap 1: Sanitasi Regex Lokal (NFR-002: 100% Akurasi Penyamaran NIM & No HP)
     const sanitization = sanitizeContent(teksKonten);
     const sanitizedText = sanitization.sanitizedText;
 
-    // 2. Tahap 2: Moderasi AI NLP (Juan Router / Heuristic)
-    const moderation = await AiModerationService.evaluateText(sanitizedText);
+    // 2. Tahap 2: Moderasi AI NLP + Upward Safety Floor jika pratinjau sebelumnya sudah mendeteksi pelanggaran
+    let moderation = await AiModerationService.evaluateText(sanitizedText);
+    const hintedScore = typeof clientAiHint?.aiScore === 'number' ? clientAiHint.aiScore : 0;
+    const hintedUnsafe = clientAiHint?.isSafe === false || hintedScore >= 0.70;
+
+    if (moderation.isSafe && moderation.engine === 'heuristic' && hintedUnsafe) {
+      const enforcedScore = Math.min(1, Math.max(0.75, Math.round(hintedScore * 100) / 100));
+      moderation = {
+        isSafe: false,
+        aiScore: enforcedScore,
+        flags:
+          Array.isArray(clientAiHint?.flags) && clientAiHint.flags.length > 0
+            ? clientAiHint.flags.map(String)
+            : ['konten_sensitif'],
+        status: 'flagged',
+        reason:
+          clientAiHint?.reason ||
+          'Konten ditahan otomatis berdasarkan hasil evaluasi risiko AI sebelumnya.',
+        engine: 'heuristic',
+      };
+    }
 
     // 3. Simpan ke database dengan status hasil evaluasi AI ('approved', 'flagged', atau 'pending_payment')
     // Jika user memilih Superchat berbayar, postingan disimpan sebagai 'pending_payment'

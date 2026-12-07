@@ -89,4 +89,15 @@ describe('Sprint 2 & Contextual AI NLP Moderation Tests (FR-003 & SDD 4.3)', () 
     expect(result.aiScore).toBeGreaterThanOrEqual(0.70);
     expect(result.flags).toContain('doxxing');
   });
+
+  it('menandai (flagged) slang vulgar daerah & innuendo terpisah spasi ("laso pisang nya besar")', async () => {
+    const regionalInnuendo = 'laso pisang nya besar';
+    const result = await AiModerationService.evaluateText(regionalInnuendo);
+
+    expect(result.isSafe).toBe(false);
+    expect(result.status).toBe('flagged');
+    expect(result.aiScore).toBeGreaterThanOrEqual(0.80);
+    expect(result.flags).toContain('profanity');
+    expect(result.flags).toContain('innuendo_seksual');
+  });
 });

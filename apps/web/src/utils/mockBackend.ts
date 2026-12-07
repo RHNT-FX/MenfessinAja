@@ -503,10 +503,10 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
 
     // Toxicity & contextual innuendo check (offline fallback)
     const lower = text.toLowerCase();
-    const toxicWords = ['anjing', 'bangsat', 'kontol', 'memek', 'ngentot', 'lonte', 'tolol', 'hajar', 'bunuh', 'bajingan', 'kampret', 'open bo'];
+    const toxicWords = ['anjing', 'bangsat', 'kontol', 'memek', 'ngentot', 'lonte', 'tolol', 'hajar', 'bunuh', 'bajingan', 'kampret', 'open bo', 'laso', 'telaso', 'tailaso', 'sundala', 'jancok', 'puki', 'pantek', 'tempik'];
     const isToxic = toxicWords.some((w: string) => lower.includes(w));
     const hasInnuendo =
-      /\b(pisang|terong|burung|sosis|susu|melon|dada|bokong)(nya|mu)?\b/i.test(lower) &&
+      /\b(pisang|terong|burung|sosis|susu|melon|dada|bokong)(?:\s*(nya|mu|ku))?\b/i.test(lower) &&
       /\b(pak|bapak|bu|ibu|mba|mbak|mas|dosen|dekan|besar|gede|panjang|montok|mantap|bikin\s+salah\s+fokus)\b/i.test(lower) &&
       !/\b(goreng|bakar|rebus|keju|coklat|kolak|keripik|roti)\b/i.test(lower);
 
