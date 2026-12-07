@@ -65,7 +65,7 @@ const faqs = [
   {
     q: 'Mengapa menfess saya berstatus "Sedang ditinjau oleh admin" (Flagged)?',
     category: 'Moderasi',
-    a: 'Sistem kami menggunakan kecerdasan buatan Juan Router AI NLP untuk menganalisis setiap pesan sebelum tayang. Jika konten terindikasi mengandung ujaran kebencian, kata makian kasar ekstrem, ancaman fisik, pelecehan, atau upaya pembocoran rahasia (doxxing) dengan skor AI ≥ 0.70, postingan otomatis ditahan agar tidak merugikan civitas kampus dan harus disetujui admin terlebih dahulu.'
+    a: 'Sistem kami menggunakan kecerdasan buatan AI NLP kontekstual untuk menganalisis setiap pesan sebelum tayang. Jika konten terindikasi mengandung ujaran kebencian, kata makian kasar ekstrem, ancaman fisik, pelecehan, atau upaya pembocoran rahasia (doxxing) dengan skor AI ≥ 0.70, postingan otomatis ditahan agar tidak merugikan civitas kampus dan harus disetujui admin terlebih dahulu.'
   },
   {
     q: 'Bagaimana cara kerja Superchat Menfess & Boost Listing Marketplace?',

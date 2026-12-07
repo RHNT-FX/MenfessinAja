@@ -1185,7 +1185,7 @@ function formatTime(isoStr: string) {
           <div class="xl:col-span-7 space-y-4">
             <div class="flex items-center justify-between text-[11px] text-ink-muted font-medium">
               <span>Menunggu · Terlama dahulu ↓</span>
-              <span>Evaluasi Juan Router AI NLP</span>
+              <span>Evaluasi Moderasi AI NLP</span>
             </div>
 
             <!-- Table Container -->

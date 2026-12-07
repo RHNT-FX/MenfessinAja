@@ -171,22 +171,6 @@ async function checkAiModeration() {
   }
 }
 
-function applyPreset(type: 'safe' | 'doxxing' | 'innuendo' | 'toxic') {
-  if (type === 'safe') {
-    teksKonten.value = 'Semangat teman-teman yang besok ada presentasi tugas akhir di lab! Semoga semua kelompok dapat nilai A.';
-    kategori.value = 'Akademik';
-  } else if (type === 'doxxing') {
-    teksKonten.value = 'Ada dompet tertinggal di kantin barat. Pemiliknya tolong hubungi nomor 081234567890 atau langsung cari mahasiswa NIM 11241059 di perpustakaan.';
-    kategori.value = 'Info kampus';
-  } else if (type === 'innuendo') {
-    teksKonten.value = 'Pisangnya pak budi mantap dan besar sekali ya kemarin sore pas dilihat...';
-    kategori.value = 'Curhat';
-  } else if (type === 'toxic') {
-    teksKonten.value = 'Dasar bajingan tolol, awas aja kalo ketemu di parkiran bakal kuhajar kamu!';
-    kategori.value = 'Curhat';
-  }
-}
-
 // Midtrans Snap QRIS Checkout & Payment State (Sprint 4)
 interface CheckoutState {
   orderId: string;
@@ -1166,47 +1150,6 @@ function handlePostReported(postId: string) {
                 Wajib diisi. Format NIM dan nomor telepon seluler akan otomatis disamarkan demi privasi.
               </p>
 
-              <!-- Quick Demo Preset Buttons for Live Presentation -->
-              <div class="flex flex-wrap items-center gap-1.5 mt-2">
-                <span class="text-[10px] text-ink-muted font-semibold">Uji Demo Cepat:</span>
-                <button
-                  type="button"
-                  @click="applyPreset('safe')"
-                  class="px-2 py-0.5 bg-surface border border-border hover:border-emerald-600 text-[10px] rounded-xs text-ink transition-colors flex items-center gap-1 cursor-pointer"
-                  title="Isi contoh menfess wajar yang lolos otomatis"
-                >
-                  <span class="text-emerald-700 font-bold">✓</span>
-                  <span>Cerita Wajar</span>
-                </button>
-                <button
-                  type="button"
-                  @click="applyPreset('doxxing')"
-                  class="px-2 py-0.5 bg-surface border border-border hover:border-primary text-[10px] rounded-xs text-ink transition-colors flex items-center gap-1 cursor-pointer"
-                  title="Isi contoh teks yang memuat NIM dan Nomor HP"
-                >
-                  <span class="text-primary font-bold">🔒</span>
-                  <span>Doxxing NIM & HP</span>
-                </button>
-                <button
-                  type="button"
-                  @click="applyPreset('innuendo')"
-                  class="px-2 py-0.5 bg-surface border border-border hover:border-amber-600 text-[10px] rounded-xs text-ink transition-colors flex items-center gap-1 cursor-pointer"
-                  title="Isi contoh kalimat rancu / innuendo bermakna ganda"
-                >
-                  <span class="text-amber-700 font-bold">🧐</span>
-                  <span>Innuendo Rancu</span>
-                </button>
-                <button
-                  type="button"
-                  @click="applyPreset('toxic')"
-                  class="px-2 py-0.5 bg-surface border border-border hover:border-red-600 text-[10px] rounded-xs text-ink transition-colors flex items-center gap-1 cursor-pointer"
-                  title="Isi contoh ujaran kebencian / makian kasar"
-                >
-                  <span class="text-red-700 font-bold">⚠️</span>
-                  <span>Ujaran Kasar (Flagged)</span>
-                </button>
-              </div>
-
               <!-- Live AI NLP & Privacy Moderation Inspector -->
               <div
                 v-if="aiPreview || isCheckingAi"
@@ -1217,7 +1160,7 @@ function handlePostReported(postId: string) {
                   <div class="flex items-center gap-1.5">
                     <Wand2 class="w-3.5 h-3.5" :class="aiPreview?.isSafe ? 'text-emerald-700' : 'text-amber-700'" />
                     <span class="text-[11px] font-bold text-ink">
-                      Inspeksi AI Kontekstual{{ aiPreview?.engine === 'juan_router' ? ' · Juan Router' : '' }}
+                      Inspeksi AI Kontekstual
                     </span>
                     <Loader2 v-if="isCheckingAi" class="w-3 h-3 animate-spin text-primary ml-1" />
                   </div>
