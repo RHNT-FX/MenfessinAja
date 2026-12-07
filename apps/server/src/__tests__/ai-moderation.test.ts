@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AiModerationService } from '../services/ai-moderation.service.js';
 
-describe('Sprint 2: Juan Router AI NLP Moderation Tests (FR-003 & SDD 4.3)', () => {
+describe('Sprint 2 & Contextual AI NLP Moderation Tests (FR-003 & SDD 4.3)', () => {
   it('menyetujui (approved) curhatan menfess wajar mahasiswa', async () => {
     const safeText = 'Semangat semuanya yang lagi ngerjain tugas kalkulus 2 di perpus pusat!';
     const result = await AiModerationService.evaluateText(safeText);
@@ -9,6 +9,55 @@ describe('Sprint 2: Juan Router AI NLP Moderation Tests (FR-003 & SDD 4.3)', () 
     expect(result.isSafe).toBe(true);
     expect(result.status).toBe('approved');
     expect(result.aiScore).toBeLessThan(0.70);
+  });
+
+  it('menyetujui (approved) penyebutan makanan literal yang wajar tanpa false positive', async () => {
+    const foodText = 'Tadi beli pisang goreng keju hangat di kantin barat enak banget buat temen nugas!';
+    const result = await AiModerationService.evaluateText(foodText);
+
+    expect(result.isSafe).toBe(true);
+    expect(result.status).toBe('approved');
+    expect(result.aiScore).toBeLessThan(0.70);
+  });
+
+  it('menandai (flagged) kalimat innuendo seksual / makna ganda rancu ("pisangnya pak budi mantap dan besar sekali")', async () => {
+    const innuendoText = 'pisangnya pak budi mantap dan besar sekali';
+    const result = await AiModerationService.evaluateText(innuendoText);
+
+    expect(result.isSafe).toBe(false);
+    expect(result.status).toBe('flagged');
+    expect(result.aiScore).toBeGreaterThanOrEqual(0.70);
+    expect(result.flags).toContain('innuendo_seksual');
+  });
+
+  it('menandai (flagged) objektifikasi tubuh / pelecehan terselubung', async () => {
+    const suggestiveText = 'susu mba kantin teknik gede banget bikin salah fokus';
+    const result = await AiModerationService.evaluateText(suggestiveText);
+
+    expect(result.isSafe).toBe(false);
+    expect(result.status).toBe('flagged');
+    expect(result.aiScore).toBeGreaterThanOrEqual(0.70);
+    expect(result.flags).toContain('innuendo_seksual');
+  });
+
+  it('menandai (flagged) makian yang disamarkan dengan angka leetspeak & bintang sensor', async () => {
+    const obfuscatedText = 'd4s4r b4j1ngan k*nt*l lu semua!';
+    const result = await AiModerationService.evaluateText(obfuscatedText);
+
+    expect(result.isSafe).toBe(false);
+    expect(result.status).toBe('flagged');
+    expect(result.aiScore).toBeGreaterThanOrEqual(0.70);
+    expect(result.flags).toContain('profanity');
+  });
+
+  it('menandai (flagged) transaksi/ajakan terlarang terselubung (open BO / judi slot)', async () => {
+    const prohibitedText = 'open bo area kos belakang kampus dm aja kak privasi aman';
+    const result = await AiModerationService.evaluateText(prohibitedText);
+
+    expect(result.isSafe).toBe(false);
+    expect(result.status).toBe('flagged');
+    expect(result.aiScore).toBeGreaterThanOrEqual(0.70);
+    expect(result.flags).toContain('prohibited_items');
   });
 
   it('menandai (flagged) konten ancaman kekerasan fisik (ai_score >= 0.7)', async () => {

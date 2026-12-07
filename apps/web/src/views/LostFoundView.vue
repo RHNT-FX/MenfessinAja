@@ -188,6 +188,20 @@ async function handleSubmitReport() {
       })
     });
 
+    if (res.flagged) {
+      formNamaBarang.value = '';
+      formLokasi.value = '';
+      formWaktu.value = '';
+      formCiri.value = '';
+      formWa.value = '';
+      removeImage();
+      alert(
+        res.message ||
+          'Laporan Anda terdeteksi memerlukan peninjauan oleh AI Moderator sebelum ditayangkan.'
+      );
+      return;
+    }
+
     if (res.success && res.data) {
       const newReport: LostFoundItem = {
         id: res.data.id,

@@ -1264,6 +1264,12 @@ function formatTime(isoStr: string) {
               <div class="font-bold text-badge-lostText text-[11px]">
                 Indikasi Pelanggaran: {{ (selectedPost.extra_meta?.moderation_flags as string[])?.join(', ') || 'Toxic / Ujaran mencurigakan' }}
               </div>
+              <div
+                v-if="selectedPost.extra_meta?.moderation_reason"
+                class="p-2.5 bg-amber-50 border border-amber-200 rounded-xs text-[11px] text-amber-950 leading-snug"
+              >
+                <strong>Analisis AI Moderator:</strong> {{ selectedPost.extra_meta.moderation_reason }}
+              </div>
 
               <!-- Daftar Laporan Warga jika ada -->
               <div

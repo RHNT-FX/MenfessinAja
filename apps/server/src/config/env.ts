@@ -34,5 +34,5 @@ export const ENV = {
 
   JUAN_ROUTER_API_KEY: process.env.JUAN_ROUTER_API_KEY || 'sk-fcmaCBclOdfvtr1xUclnM1Pdwnzgnx2D9gt1as3Laqx8yJ0o',
   JUAN_ROUTER_BASE_URL: process.env.JUAN_ROUTER_BASE_URL || 'https://api.juanrouter.com/v1',
-  JUAN_ROUTER_TEXT_MODEL: process.env.JUAN_ROUTER_TEXT_MODEL || 'gemma-4-31b-it',
+  JUAN_ROUTER_TEXT_MODEL: process.env.JUAN_ROUTER_TEXT_MODEL || 'deepseek-v4.1-flash',
 };

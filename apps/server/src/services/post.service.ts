@@ -73,6 +73,8 @@ export class PostService {
         is_superchat: isSuperchat,
         ...(isSuperchat ? { boost_duration_days: SUPERCHAT_DURATION_DAYS } : {}),
         moderation_flags: moderation.flags,
+        moderation_reason: moderation.reason,
+        moderation_engine: moderation.engine,
       },
     });
 
@@ -150,14 +152,23 @@ export class PostService {
     const sanitizedTitle = sanitizeContent(judul).sanitizedText;
     const durationDays = clampBoostDays(boostDays, 1);
 
-    const initialStatus: PostStatus = isBoosted ? 'pending_payment' : 'approved';
+    // Evaluasi judul & deskripsi barang melalui AI Moderator agar iklan rancu/terlarang tertahan
+    const moderation = await AiModerationService.evaluateText(
+      `${sanitizedTitle}\n${sanitizedDesc}`
+    );
+
+    const initialStatus: PostStatus = !moderation.isSafe
+      ? 'flagged'
+      : isBoosted
+      ? 'pending_payment'
+      : 'approved';
 
     return PostRepository.create({
       user_id: userId,
       kategori: 'marketplace',
       teks_konten: sanitizedDesc,
       media_url: mediaUrl || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80',
-      ai_score: 0.01,
+      ai_score: moderation.aiScore,
       status: initialStatus,
       is_boosted: false, // Hanya aktif setelah pembayaran settlement
       upvotes_count: 0,
@@ -169,7 +180,10 @@ export class PostService {
         kategori_barang: kategoriBarang,
         lokasi,
         status_barang: 'Tersedia',
-        ...(isBoosted
+        moderation_flags: moderation.flags,
+        moderation_reason: moderation.reason,
+        moderation_engine: moderation.engine,
+        ...(isBoosted && moderation.isSafe
           ? {
               boost_duration_days: durationDays,
               boost_price: calculateMarketplaceBoostPrice(durationDays),
@@ -220,14 +234,17 @@ export class PostService {
     const { userId, judul, deskripsi, tipeLaporan, lokasi, whatsapp, mediaUrl } = input;
     const sanitizedDesc = sanitizeContent(deskripsi).sanitizedText;
     const sanitizedTitle = sanitizeContent(judul).sanitizedText;
+    const moderation = await AiModerationService.evaluateText(
+      `${sanitizedTitle}\n${sanitizedDesc}`
+    );
 
     return PostRepository.create({
       user_id: userId,
       kategori: 'lost_found',
       teks_konten: sanitizedDesc,
       media_url: mediaUrl || 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=400&auto=format&fit=crop&q=80',
-      ai_score: 0.01,
-      status: 'approved',
+      ai_score: moderation.aiScore,
+      status: moderation.isSafe ? 'approved' : 'flagged',
       is_boosted: false,
       upvotes_count: 0,
       extra_meta: {
@@ -235,7 +252,10 @@ export class PostService {
         tipe_laporan: tipeLaporan,
         lokasi,
         whatsapp: whatsapp || '',
-        is_resolved: false
+        is_resolved: false,
+        moderation_flags: moderation.flags,
+        moderation_reason: moderation.reason,
+        moderation_engine: moderation.engine,
       }
     });
   }
@@ -265,10 +285,16 @@ export class PostService {
   }
 
   /**
-   * Menambahkan komentar dengan sanitasi privasi
+   * Menambahkan komentar dengan sanitasi privasi & moderasi AI kontekstual
    */
   static async addComment(postId: string, userId: string, rawContent: string): Promise<Comment> {
     const { sanitizedText } = sanitizeContent(rawContent);
+    const moderation = await AiModerationService.evaluateText(sanitizedText);
+    if (!moderation.isSafe) {
+      throw new Error(
+        `Komentar ditolak oleh AI Moderator: ${moderation.reason || 'Mengandung bahasa tidak pantas atau melanggar pedoman komunitas.'}`
+      );
+    }
     return PostRepository.addComment(postId, userId, sanitizedText);
   }
 

@@ -112,60 +112,75 @@ interface AiPreviewData {
   status: 'approved' | 'flagged';
   flags: string[];
   reason?: string;
+  engine?: string;
+  model?: string;
 }
 
 const aiPreview = ref<AiPreviewData | null>(null);
 const isCheckingAi = ref(false);
 let debounceTimer: any = null;
+let latestAiCheckSeq = 0;
 
 watch(teksKonten, (newVal) => {
   if (debounceTimer) clearTimeout(debounceTimer);
   if (!newVal || newVal.trim().length < 4) {
+    latestAiCheckSeq++;
     aiPreview.value = null;
+    isCheckingAi.value = false;
     return;
   }
   debounceTimer = setTimeout(() => {
     checkAiModeration();
-  }, 350);
+  }, 480);
 });
 
 async function checkAiModeration() {
-  if (!teksKonten.value.trim()) return;
+  const snapshotText = teksKonten.value;
+  if (!snapshotText.trim()) return;
+  const seq = ++latestAiCheckSeq;
   isCheckingAi.value = true;
   try {
     const res = await apiFetch('/api/posts/preview-moderation', {
       method: 'POST',
-      body: JSON.stringify({ teks_konten: teksKonten.value })
+      body: JSON.stringify({ teks_konten: snapshotText })
     });
+    if (seq !== latestAiCheckSeq) return;
     if (res.success && res.data) {
       const d = res.data;
       const score = typeof d.aiScore === 'number' ? d.aiScore : (typeof d.ai_score === 'number' ? d.ai_score : 0.05);
       aiPreview.value = {
-        originalText: d.originalText || teksKonten.value,
-        sanitizedText: d.sanitizedText || d.sanitized_content || teksKonten.value,
+        originalText: d.originalText || snapshotText,
+        sanitizedText: d.sanitizedText || d.sanitized_content || snapshotText,
         nimMaskedCount: d.nimMaskedCount || 0,
         phoneMaskedCount: d.phoneMaskedCount || 0,
         aiScore: score,
         isSafe: typeof d.isSafe === 'boolean' ? d.isSafe : (score < 0.70),
         status: d.status || (score >= 0.70 ? 'flagged' : 'approved'),
         flags: d.flags || [],
-        reason: d.reason || ''
+        reason: d.reason || '',
+        engine: d.engine,
+        model: d.model
       };
     }
   } catch (err) {
     console.error('Gagal evaluasi AI:', err);
   } finally {
-    isCheckingAi.value = false;
+    if (seq === latestAiCheckSeq) {
+      isCheckingAi.value = false;
+    }
   }
 }
 
-function applyPreset(type: 'safe' | 'doxxing' | 'toxic') {
+function applyPreset(type: 'safe' | 'doxxing' | 'innuendo' | 'toxic') {
   if (type === 'safe') {
     teksKonten.value = 'Semangat teman-teman yang besok ada presentasi tugas akhir di lab! Semoga semua kelompok dapat nilai A.';
     kategori.value = 'Akademik';
   } else if (type === 'doxxing') {
     teksKonten.value = 'Ada dompet tertinggal di kantin barat. Pemiliknya tolong hubungi nomor 081234567890 atau langsung cari mahasiswa NIM 11241059 di perpustakaan.';
     kategori.value = 'Info kampus';
+  } else if (type === 'innuendo') {
+    teksKonten.value = 'Pisangnya pak budi mantap dan besar sekali ya kemarin sore pas dilihat...';
+    kategori.value = 'Curhat';
   } else if (type === 'toxic') {
     teksKonten.value = 'Dasar bajingan tolol, awas aja kalo ketemu di parkiran bakal kuhajar kamu!';
     kategori.value = 'Curhat';
@@ -1174,6 +1189,15 @@ function handlePostReported(postId: string) {
                 </button>
                 <button
                   type="button"
+                  @click="applyPreset('innuendo')"
+                  class="px-2 py-0.5 bg-surface border border-border hover:border-amber-600 text-[10px] rounded-xs text-ink transition-colors flex items-center gap-1 cursor-pointer"
+                  title="Isi contoh kalimat rancu / innuendo bermakna ganda"
+                >
+                  <span class="text-amber-700 font-bold">🧐</span>
+                  <span>Innuendo Rancu</span>
+                </button>
+                <button
+                  type="button"
                   @click="applyPreset('toxic')"
                   class="px-2 py-0.5 bg-surface border border-border hover:border-red-600 text-[10px] rounded-xs text-ink transition-colors flex items-center gap-1 cursor-pointer"
                   title="Isi contoh ujaran kebencian / makian kasar"
@@ -1192,7 +1216,9 @@ function handlePostReported(postId: string) {
                 <div class="flex items-center justify-between font-semibold mb-1.5">
                   <div class="flex items-center gap-1.5">
                     <Wand2 class="w-3.5 h-3.5" :class="aiPreview?.isSafe ? 'text-emerald-700' : 'text-amber-700'" />
-                    <span class="text-[11px] font-bold text-ink">Inspeksi AI NLP & Privasi</span>
+                    <span class="text-[11px] font-bold text-ink">
+                      Inspeksi AI Kontekstual{{ aiPreview?.engine === 'juan_router' ? ' · Juan Router' : '' }}
+                    </span>
                     <Loader2 v-if="isCheckingAi" class="w-3 h-3 animate-spin text-primary ml-1" />
                   </div>
                   <span
@@ -1206,9 +1232,9 @@ function handlePostReported(postId: string) {
 
                 <div v-if="aiPreview" class="space-y-1.5 text-[11px]">
                   <div class="flex items-center justify-between text-ink">
-                    <span>Skor Probabilitas AI:</span>
+                    <span>Skor Risiko AI:</span>
                     <span class="font-mono font-bold" :class="(aiPreview.aiScore ?? 0) >= 0.70 ? 'text-red-700' : 'text-emerald-700'">
-                      {{ (aiPreview.aiScore ?? 0).toFixed(2) }} / 1.00 {{ (aiPreview.aiScore ?? 0) >= 0.70 ? '(≥ 0.70 Ambang Flagged)' : '(< 0.70 Aman)' }}
+                      {{ (aiPreview.aiScore ?? 0).toFixed(2) }} / 1.00 {{ (aiPreview.aiScore ?? 0) >= 0.70 ? '(≥ 0.70 Ditahan Admin)' : '(< 0.70 Aman)' }}
                     </span>
                   </div>
 
@@ -1221,6 +1247,17 @@ function handlePostReported(postId: string) {
                     ></div>
                   </div>
 
+                  <!-- Flag Badges jika terdeteksi pelanggaran -->
+                  <div v-if="aiPreview.flags && aiPreview.flags.length > 0" class="flex flex-wrap gap-1 pt-0.5">
+                    <span
+                      v-for="fl in aiPreview.flags"
+                      :key="fl"
+                      class="px-1.5 py-0.5 bg-red-100 text-red-800 border border-red-200 rounded-xs text-[10px] font-bold uppercase"
+                    >
+                      {{ fl.replace(/_/g, ' ') }}
+                    </span>
+                  </div>
+
                   <!-- Sanitasi Preview Info -->
                   <div v-if="aiPreview.nimMaskedCount > 0 || aiPreview.phoneMaskedCount > 0" class="pt-1 text-emerald-800 font-medium flex items-center gap-1">
                     <CheckCircle2 class="w-3.5 h-3.5 shrink-0 text-emerald-700" />
@@ -1228,7 +1265,11 @@ function handlePostReported(postId: string) {
                   </div>
 
                   <!-- Reason / Flag Info -->
-                  <div v-if="aiPreview.reason" class="text-amber-900 font-medium">
+                  <div
+                    v-if="aiPreview.reason"
+                    class="font-medium leading-snug"
+                    :class="aiPreview.isSafe ? 'text-emerald-800' : 'text-amber-950'"
+                  >
                     {{ aiPreview.reason }}
                   </div>
                 </div>

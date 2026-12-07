@@ -501,11 +501,27 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
     let sanitizedText = text.replace(/\b(1124\d{4})\b/g, '1124****');
     sanitizedText = sanitizedText.replace(/\b(08\d{8,11})\b/g, '0812****09');
 
-    // Toxicity check
-    const toxicWords = ['anjing', 'bangsat', 'kontol', 'tolol', 'hajar', 'bunuh', 'bajingan', 'kampret'];
-    const isToxic = toxicWords.some((w: string) => text.toLowerCase().includes(w));
-    const aiScore = isToxic ? 0.88 : 0.05;
+    // Toxicity & contextual innuendo check (offline fallback)
+    const lower = text.toLowerCase();
+    const toxicWords = ['anjing', 'bangsat', 'kontol', 'memek', 'ngentot', 'lonte', 'tolol', 'hajar', 'bunuh', 'bajingan', 'kampret', 'open bo'];
+    const isToxic = toxicWords.some((w: string) => lower.includes(w));
+    const hasInnuendo =
+      /\b(pisang|terong|burung|sosis|susu|melon|dada|bokong)(nya|mu)?\b/i.test(lower) &&
+      /\b(pak|bapak|bu|ibu|mba|mbak|mas|dosen|dekan|besar|gede|panjang|montok|mantap|bikin\s+salah\s+fokus)\b/i.test(lower) &&
+      !/\b(goreng|bakar|rebus|keju|coklat|kolak|keripik|roti)\b/i.test(lower);
+
+    const aiScore = isToxic ? 0.91 : hasInnuendo ? 0.88 : 0.04;
     const isSafe = aiScore < 0.70;
+    const flags = isToxic
+      ? ['profanity']
+      : hasInnuendo
+      ? ['innuendo_seksual', 'pelecehan_seksual']
+      : [];
+    const reason = isToxic
+      ? 'Terdeteksi kata makian kasar atau ancaman agresif.'
+      : hasInnuendo
+      ? 'Kalimat mengandung kiasan/innuendo bermakna ganda tidak pantas yang dikaitkan dengan seseorang.'
+      : 'Teks wajar dan aman untuk dipublikasikan.';
 
     return {
       success: true,
@@ -518,8 +534,9 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
         ai_score: aiScore,
         isSafe,
         status: isSafe ? 'approved' : 'flagged',
-        flags: isToxic ? ['Kekerasan / Ujaran Makian'] : [],
-        reason: isToxic ? 'Terdeteksi kata makian atau ancaman agresif' : 'Teks wajar dan aman dipublikasikan'
+        flags,
+        reason,
+        engine: 'heuristic'
       }
     };
   }

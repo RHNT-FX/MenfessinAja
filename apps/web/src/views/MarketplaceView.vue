@@ -520,6 +520,15 @@ async function handleCreateProduct() {
       })
     });
 
+    if (res.flagged) {
+      closeCreateModal(false);
+      alert(
+        res.message ||
+          'Iklan barang Anda terdeteksi mengandung kalimat sensitif/rancu oleh AI Moderator dan sedang ditinjau Admin.'
+      );
+      return;
+    }
+
     if (res.success && res.data) {
       const newItem: MarketplaceItem = {
         id: res.data.id,

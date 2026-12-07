@@ -72,6 +72,8 @@ export class PostController {
           status: moderation.status,
           flags: moderation.flags,
           reason: moderation.reason,
+          engine: moderation.engine,
+          model: moderation.model,
         },
       });
     } catch (err: any) {
@@ -162,8 +164,18 @@ export class PostController {
         boostDays: body.boost_days !== undefined ? Number(body.boost_days) : undefined,
       });
 
+      if (post.status === 'flagged') {
+        return c.json({
+          success: true,
+          flagged: true,
+          message: 'Iklan barang Anda terdeteksi memerlukan peninjauan moderator sebelum ditayangkan.',
+          data: post
+        }, 202);
+      }
+
       return c.json({
         success: true,
+        flagged: false,
         message: 'Barang berhasil dipasang di marketplace!',
         data: post
       }, 201);
@@ -198,8 +210,18 @@ export class PostController {
         mediaUrl: body.media_url
       });
 
+      if (post.status === 'flagged') {
+        return c.json({
+          success: true,
+          flagged: true,
+          message: 'Laporan Anda memerlukan peninjauan moderator sebelum ditayangkan.',
+          data: post
+        }, 202);
+      }
+
       return c.json({
         success: true,
+        flagged: false,
         message: 'Laporan berhasil dibuat!',
         data: post
       }, 201);
@@ -326,7 +348,8 @@ export class PostController {
         data: comment,
       }, 201);
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal menambahkan komentar' }, 500);
+      const status = err.message?.includes('ditolak oleh AI') ? 422 : 500;
+      return c.json({ success: false, error: err.message || 'Gagal menambahkan komentar' }, status);
     }
   }
 
