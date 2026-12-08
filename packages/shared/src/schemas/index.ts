@@ -5,10 +5,18 @@
 import { z } from 'zod';
 
 // 1. Auth Schemas
+export const RequestRegisterOtpSchema = z.object({
+  email: z.string().trim().email('Format email tidak valid'),
+  turnstile_token: z.string().optional(),
+  previous_otp_token: z.string().optional()
+});
+
 export const RegisterSchema = z.object({
-  email: z.string().email('Format email tidak valid'),
+  email: z.string().trim().email('Format email tidak valid'),
   password: z.string().min(6, 'Password minimal 6 karakter'),
-  turnstile_token: z.string().min(1, 'Validasi Turnstile anti-bot wajib diisi')
+  turnstile_token: z.string().optional().default(''),
+  otp_code: z.string().trim().regex(/^\d{6}$/, 'Kode OTP harus 6 digit angka').optional(),
+  otp_token: z.string().optional()
 });
 
 export const LoginSchema = z.object({
@@ -17,6 +25,7 @@ export const LoginSchema = z.object({
   turnstile_token: z.string().min(1, 'Validasi Turnstile anti-bot wajib diisi')
 });
 
+export type RequestRegisterOtpInput = z.infer<typeof RequestRegisterOtpSchema>;
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
 

@@ -1,8 +1,25 @@
-import { LoginSchema, RegisterSchema } from '@menfessin-aja/shared';
+import { LoginSchema, RegisterSchema, RequestRegisterOtpSchema } from '@menfessin-aja/shared';
 import type { Context } from 'hono';
 import { AuthService } from '../services/auth.service.js';
 
 export class AuthController {
+  static async requestOtp(c: Context) {
+    const body = await c.req.json();
+    const validated = RequestRegisterOtpSchema.parse(body);
+
+    const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for');
+    const result = await AuthService.requestRegisterOtp({
+      ...validated,
+      remoteIp: clientIp
+    });
+
+    return c.json({
+      success: true,
+      message: 'Kode OTP 6 digit telah dikirimkan ke email Anda',
+      data: result
+    }, 200);
+  }
+
   static async register(c: Context) {
     const body = await c.req.json();
     const validated = RegisterSchema.parse(body);

@@ -8,19 +8,22 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Loader2,
   Lock,
   Mail,
+  RefreshCw,
   ShieldCheck,
   UserPlus
 } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 const router = useRouter();
 const authStore = useAuthStore();
 
 // Register Form State
+const step = ref<'form' | 'otp'>('form');
 const email = ref('');
 const password = ref('');
 const confirmPassword = ref('');
@@ -28,14 +31,45 @@ const showPassword = ref(false);
 const agreePolicy = ref(true);
 const turnstileToken = ref('');
 const isSubmitting = ref(false);
+const isResending = ref(false);
 const regError = ref('');
 const regSuccess = ref('');
+
+// OTP Verification State
+const otpToken = ref('');
+const otpDigits = ref<string[]>(['', '', '', '', '', '']);
+const otpInputsRef = ref<(HTMLInputElement | null)[]>([]);
+const resendCountdown = ref(0);
+let countdownInterval: ReturnType<typeof setInterval> | null = null;
+
+function clearCountdown() {
+  if (countdownInterval) {
+    clearInterval(countdownInterval);
+    countdownInterval = null;
+  }
+}
+
+function startResendCountdown(seconds = 60) {
+  clearCountdown();
+  resendCountdown.value = seconds;
+  countdownInterval = setInterval(() => {
+    if (resendCountdown.value > 0) {
+      resendCountdown.value--;
+    } else {
+      clearCountdown();
+    }
+  }, 1000);
+}
+
+onBeforeUnmount(() => {
+  clearCountdown();
+});
 
 // Real-time Validations
 const emailError = computed(() => {
   if (!email.value) return 'Email wajib diisi';
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(email.value)) return 'Format email tidak valid (harus mengandung @ dan nama domain)';
+  if (!emailRegex.test(email.value.trim())) return 'Format email tidak valid (harus mengandung @ dan nama domain)';
   return '';
 });
 
@@ -61,7 +95,69 @@ const isFormValid = computed(() => {
   );
 });
 
-async function handleRegister() {
+const combinedOtp = computed(() => otpDigits.value.join(''));
+const isOtpComplete = computed(() => /^\d{6}$/.test(combinedOtp.value));
+
+function setOtpInputRef(el: any, idx: number) {
+  otpInputsRef.value[idx] = el as HTMLInputElement | null;
+}
+
+function handleOtpInput(idx: number, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const digitsOnly = input.value.replace(/\D/g, '');
+
+  if (!digitsOnly) {
+    otpDigits.value[idx] = '';
+    return;
+  }
+
+  // Jika pengguna mengetik/auto-fill beberapa angka sekaligus pada satu kotak
+  if (digitsOnly.length > 1) {
+    const chars = digitsOnly.slice(0, 6).split('');
+    chars.forEach((ch, offset) => {
+      if (idx + offset < 6) {
+        otpDigits.value[idx + offset] = ch;
+      }
+    });
+    const nextFocus = Math.min(5, idx + chars.length);
+    otpInputsRef.value[nextFocus]?.focus();
+    return;
+  }
+
+  otpDigits.value[idx] = digitsOnly;
+  if (idx < 5) {
+    otpInputsRef.value[idx + 1]?.focus();
+  }
+}
+
+function handleOtpKeydown(idx: number, event: KeyboardEvent) {
+  if (event.key === 'Backspace') {
+    if (otpDigits.value[idx]) {
+      otpDigits.value[idx] = '';
+    } else if (idx > 0) {
+      otpDigits.value[idx - 1] = '';
+      otpInputsRef.value[idx - 1]?.focus();
+    }
+  } else if (event.key === 'ArrowLeft' && idx > 0) {
+    otpInputsRef.value[idx - 1]?.focus();
+  } else if (event.key === 'ArrowRight' && idx < 5) {
+    otpInputsRef.value[idx + 1]?.focus();
+  }
+}
+
+function handleOtpPaste(event: ClipboardEvent) {
+  const pasted = event.clipboardData?.getData('text') || '';
+  const digits = pasted.replace(/\D/g, '').slice(0, 6);
+  if (!digits) return;
+  event.preventDefault();
+  for (let i = 0; i < 6; i++) {
+    otpDigits.value[i] = digits[i] || '';
+  }
+  const focusIdx = Math.min(5, digits.length);
+  otpInputsRef.value[focusIdx]?.focus();
+}
+
+async function handleRequestOtp() {
   if (emailError.value) {
     regError.value = emailError.value;
     return;
@@ -84,16 +180,90 @@ async function handleRegister() {
   }
 
   regError.value = '';
+  regSuccess.value = '';
   isSubmitting.value = true;
 
   try {
-    await authStore.register(email.value, password.value, turnstileToken.value);
-    regSuccess.value = 'Pendaftaran akun berhasil! Mengalihkan ke beranda linimasa...';
+    const res = await authStore.requestRegisterOtp({
+      email: email.value.trim(),
+      turnstile_token: turnstileToken.value
+    });
+
+    otpToken.value = res.otp_token;
+    otpDigits.value = ['', '', '', '', '', ''];
+    step.value = 'otp';
+    regSuccess.value = `Kode verifikasi 6 digit telah dikirim ke ${email.value.trim()}. Cek kotak masuk (atau folder Spam).`;
+    startResendCountdown(res.resend_cooldown_seconds || 60);
+
+    await nextTick();
+    otpInputsRef.value[0]?.focus();
+  } catch (err: any) {
+    regError.value = err.message || 'Gagal mengirim kode OTP. Silakan coba kembali.';
+    // Token Turnstile bersifat sekali pakai; kosongkan agar user bisa verifikasi ulang bila terjadi error
+    turnstileToken.value = '';
+  } finally {
+    isSubmitting.value = false;
+  }
+}
+
+async function handleResendOtp() {
+  if (resendCountdown.value > 0 || isResending.value || !otpToken.value) return;
+
+  regError.value = '';
+  regSuccess.value = '';
+  isResending.value = true;
+
+  try {
+    const res = await authStore.requestRegisterOtp({
+      email: email.value.trim(),
+      previous_otp_token: otpToken.value
+    });
+    otpToken.value = res.otp_token;
+    otpDigits.value = ['', '', '', '', '', ''];
+    regSuccess.value = 'Kode OTP baru telah dikirimkan ulang ke email Anda.';
+    startResendCountdown(res.resend_cooldown_seconds || 60);
+
+    await nextTick();
+    otpInputsRef.value[0]?.focus();
+  } catch (err: any) {
+    regError.value = err.message || 'Gagal mengirim ulang kode OTP.';
+  } finally {
+    isResending.value = false;
+  }
+}
+
+function handleBackToForm() {
+  clearCountdown();
+  step.value = 'form';
+  otpToken.value = '';
+  otpDigits.value = ['', '', '', '', '', ''];
+  turnstileToken.value = '';
+  regError.value = '';
+  regSuccess.value = '';
+}
+
+async function handleVerifyAndRegister() {
+  if (!isOtpComplete.value || isSubmitting.value) return;
+
+  regError.value = '';
+  regSuccess.value = '';
+  isSubmitting.value = true;
+
+  try {
+    await authStore.register(
+      email.value.trim(),
+      password.value,
+      '',
+      combinedOtp.value,
+      otpToken.value
+    );
+    clearCountdown();
+    regSuccess.value = 'Email terverifikasi & akun berhasil dibuat! Mengalihkan ke beranda...';
     setTimeout(() => {
       router.push('/');
-    }, 1200);
+    }, 1000);
   } catch (err: any) {
-    regError.value = err.message || 'Pendaftaran gagal. Silakan coba kembali.';
+    regError.value = err.message || 'Verifikasi kode OTP gagal. Silakan periksa kembali kode Anda.';
   } finally {
     isSubmitting.value = false;
   }
@@ -121,7 +291,7 @@ async function handleRegister() {
             Bergabung.<br />Tanpa Mengorbankan Privasi.
           </h1>
           <p class="text-xs sm:text-sm text-ink-muted leading-relaxed">
-            Daftarkan akunmu untuk mulai menulis menfess, berpartisipasi dalam diskusi, jual-beli barang bekas, dan melapor barang hilang di kampus.
+            Daftarkan akunmu menggunakan email aktif untuk mulai menulis menfess, berdiskusi, jual-beli barang bekas, dan melapor barang hilang di kampus.
           </p>
         </div>
 
@@ -134,11 +304,11 @@ async function handleRegister() {
           <ul class="space-y-2 text-ink-muted text-[11px] leading-relaxed">
             <li class="flex items-start gap-2">
               <CheckCircle2 class="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-              <span>Email kamu tidak akan pernah ditampilkan pada postingan publik atau profil siapapun.</span>
+              <span>Email kamu hanya diverifikasi dengan kode OTP satu kali dan tidak pernah ditampilkan pada postingan publik.</span>
             </li>
             <li class="flex items-start gap-2">
               <CheckCircle2 class="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-              <span>Pendaftaran tidak meminta nama lengkap, NIM, foto kartu mahasiswa, atau nomor handphone.</span>
+              <span>Bebas menggunakan email aktif mana saja (Gmail, Yahoo, Outlook, maupun email kampus).</span>
             </li>
             <li class="flex items-start gap-2">
               <CheckCircle2 class="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
@@ -148,17 +318,21 @@ async function handleRegister() {
         </div>
       </div>
 
-      <!-- Right Column: Dedicated Register Form Card -->
+      <!-- Right Column: Dedicated Register & OTP Card -->
       <div class="lg:col-span-7 bg-surface border border-border p-6 sm:p-8 rounded-sm shadow-xs space-y-5">
         <div>
           <div class="text-[11px] font-bold text-primary uppercase tracking-wider mb-1">
-            Registrasi Anggota Baru
+            {{ step === 'otp' ? 'Langkah 2 dari 2 · Verifikasi Email' : 'Langkah 1 dari 2 · Registrasi Anggota Baru' }}
           </div>
           <h2 class="font-serif text-2xl text-ink font-normal">
-            Bikin Akun Baru
+            {{ step === 'otp' ? 'Masukkan Kode OTP' : 'Bikin Akun Baru' }}
           </h2>
           <p class="text-xs text-ink-muted mt-1">
-            Isi formulir di bawah ini untuk mendapatkan akses penuh menulis dan berkomentar.
+            {{
+              step === 'otp'
+                ? 'Kami baru saja mengirimkan 6 digit kode verifikasi dari noreply@menfessinaja.cloud.'
+                : 'Isi formulir di bawah ini, lalu kami akan mengirimkan kode OTP 6 digit ke emailmu.'
+            }}
           </p>
         </div>
 
@@ -174,7 +348,87 @@ async function handleRegister() {
           <span>{{ regError }}</span>
         </div>
 
-        <form @submit.prevent="handleRegister" class="space-y-4 text-xs">
+        <!-- STEP 2: 6-DIGIT OTP INPUT -->
+        <form v-if="step === 'otp'" @submit.prevent="handleVerifyAndRegister" class="space-y-5 text-xs">
+          <div class="p-3.5 bg-canvas border border-border rounded-sm flex items-center justify-between gap-2">
+            <div class="truncate">
+              <span class="text-[11px] text-ink-muted block">Dikirim ke alamat email:</span>
+              <span class="font-bold text-ink">{{ email }}</span>
+            </div>
+            <button
+              type="button"
+              @click="handleBackToForm"
+              class="text-[11px] font-semibold text-primary hover:underline shrink-0 cursor-pointer"
+            >
+              Ubah Email
+            </button>
+          </div>
+
+          <div>
+            <label class="block font-semibold text-ink mb-2">
+              Kode Verifikasi 6 Digit *
+            </label>
+            <div class="grid grid-cols-6 gap-2 sm:gap-3" @paste="handleOtpPaste">
+              <input
+                v-for="(_, idx) in otpDigits"
+                :key="idx"
+                :ref="(el) => setOtpInputRef(el, idx)"
+                :value="otpDigits[idx]"
+                @input="handleOtpInput(idx, $event)"
+                @keydown="handleOtpKeydown(idx, $event)"
+                type="text"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                class="w-full h-12 sm:h-14 text-center font-mono text-lg sm:text-xl font-bold bg-canvas border border-border rounded-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all text-ink"
+              />
+            </div>
+            <p class="text-[11px] text-ink-muted mt-2">
+              Kode berlaku selama <strong>5 menit</strong>. Kamu juga bisa langsung menempelkan (<em>paste</em>) 6 angka sekaligus.
+            </p>
+          </div>
+
+          <div class="space-y-2.5 pt-1">
+            <button
+              type="submit"
+              :disabled="!isOtpComplete || isSubmitting"
+              class="w-full bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold py-3 px-4 rounded-sm transition-all flex items-center justify-center gap-2 shadow-xs disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Loader2 v-if="isSubmitting" class="w-3.5 h-3.5 animate-spin" />
+              <KeyRound v-else class="w-3.5 h-3.5" />
+              <span>{{ isSubmitting ? 'Memverifikasi Kode OTP...' : 'Verifikasi & Aktifkan Akun' }}</span>
+            </button>
+
+            <div class="flex items-center justify-between pt-1 text-[11px]">
+              <span class="text-ink-muted">Belum menerima email? Cek folder Spam/Promosi.</span>
+              <button
+                type="button"
+                @click="handleResendOtp"
+                :disabled="resendCountdown > 0 || isResending"
+                class="font-semibold inline-flex items-center gap-1 transition-colors"
+                :class="
+                  resendCountdown > 0 || isResending
+                    ? 'text-ink-muted cursor-not-allowed'
+                    : 'text-primary hover:underline cursor-pointer'
+                "
+              >
+                <RefreshCw class="w-3 h-3" :class="{ 'animate-spin': isResending }" />
+                <span>
+                  {{
+                    isResending
+                      ? 'Mengirim ulang...'
+                      : resendCountdown > 0
+                      ? `Kirim ulang (${resendCountdown}d)`
+                      : 'Kirim Ulang Kode'
+                  }}
+                </span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <!-- STEP 1: FORM EMAIL & PASSWORD -->
+        <form v-else @submit.prevent="handleRequestOtp" class="space-y-4 text-xs">
           <!-- Email Input -->
           <div>
             <label class="block font-semibold text-ink mb-1">
@@ -186,7 +440,7 @@ async function handleRegister() {
                 v-model="email"
                 type="email"
                 required
-                placeholder="email@kampus.ac.id atau email pribadi"
+                placeholder="nama@gmail.com atau email@kampus.ac.id"
                 class="w-full pl-9 pr-3 py-2.5 bg-canvas border rounded-sm focus:outline-none transition-colors"
                 :class="email && emailError ? 'border-red-400 focus:border-red-500' : 'border-border focus:border-ink'"
               />
@@ -195,7 +449,7 @@ async function handleRegister() {
               {{ emailError }}
             </p>
             <p v-else class="text-[10px] text-ink-muted mt-1">
-              Hanya digunakan untuk pemulihan akun & keamanan, tidak akan dipublikasikan.
+              Kode OTP 6 digit akan dikirim ke email ini. Identitas email tidak akan pernah dipublikasikan.
             </p>
           </div>
 
@@ -206,7 +460,7 @@ async function handleRegister() {
               <button
                 type="button"
                 @click="showPassword = !showPassword"
-                class="text-[11px] text-primary hover:underline flex items-center gap-1"
+                class="text-[11px] text-primary hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <EyeOff v-if="showPassword" class="w-3.5 h-3.5" />
                 <Eye v-else class="w-3.5 h-3.5" />
@@ -292,15 +546,15 @@ async function handleRegister() {
               <span>
                 {{
                   isSubmitting
-                    ? 'Mendaftarkan Akun...'
+                    ? 'Mengirim Kode OTP ke Email...'
                     : !turnstileToken
                     ? 'Menunggu Verifikasi Cloudflare...'
-                    : 'Buat Akun Sekarang'
+                    : 'Kirim Kode OTP Verifikasi'
                 }}
               </span>
             </button>
             <p v-if="!turnstileToken && email && password" class="text-[10px] text-ink-muted text-center mt-1.5 flex items-center justify-center gap-1">
-              <span>Selesaikan verifikasi Cloudflare Turnstile di atas untuk melanjutkan pendaftaran.</span>
+              <span>Selesaikan verifikasi Cloudflare Turnstile di atas untuk menerima kode OTP.</span>
             </p>
           </div>
         </form>

@@ -51,12 +51,48 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function register(email: string, password: string, turnstile_token: string) {
+  async function requestRegisterOtp(params: {
+    email: string;
+    turnstile_token?: string;
+    previous_otp_token?: string;
+  }): Promise<{
+    otp_token: string;
+    expires_in_seconds: number;
+    resend_cooldown_seconds: number;
+  }> {
+    isLoading.value = true;
+    try {
+      const response = await apiFetch('/api/auth/request-otp', {
+        method: 'POST',
+        body: JSON.stringify(params)
+      });
+      if (!response?.data?.otp_token) {
+        throw new Error(response?.error || response?.message || 'Gagal mengirim kode OTP ke email');
+      }
+      return response.data;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  async function register(
+    email: string,
+    password: string,
+    turnstile_token: string,
+    otp_code?: string,
+    otp_token?: string
+  ) {
     isLoading.value = true;
     try {
       const response = await apiFetch('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ email, password, turnstile_token })
+        body: JSON.stringify({
+          email,
+          password,
+          turnstile_token,
+          otp_code,
+          otp_token
+        })
       });
       if (!response?.data?.user || !response?.data?.token) {
         throw new Error(response?.error || response?.message || 'Registrasi gagal, coba gunakan email lain');
@@ -147,6 +183,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     isAdmin,
     login,
+    requestRegisterOtp,
     register,
     logout,
     fetchCurrentUser,

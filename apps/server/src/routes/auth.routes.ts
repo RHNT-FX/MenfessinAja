@@ -5,6 +5,7 @@ import { requireAuth } from '../middlewares/auth.middleware.js';
 export const authRouter = new Hono();
 
 // Publik
+authRouter.post('/request-otp', AuthController.requestOtp);
 authRouter.post('/register', AuthController.register);
 authRouter.post('/login', AuthController.login);
 

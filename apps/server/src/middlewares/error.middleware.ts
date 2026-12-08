@@ -7,7 +7,7 @@ export function errorHandler(err: Error, c: Context) {
   if (err instanceof ZodError) {
     return c.json({
       success: false,
-      message: 'Validasi input gagal',
+      message: err.errors[0]?.message || 'Validasi input gagal',
       errors: err.errors.map(e => ({
         field: e.path.join('.'),
         message: e.message
@@ -45,7 +45,24 @@ export function errorHandler(err: Error, c: Context) {
     }, 404);
   }
 
-  if (msg.includes('tidak valid') || msg.includes('wajib') || msg.includes('minimal') || msg.includes('maksimal')) {
+  if (msg.includes('Mohon tunggu')) {
+    return c.json({
+      success: false,
+      message: msg
+    }, 429);
+  }
+
+  if (
+    msg.includes('tidak valid') ||
+    msg.includes('wajib') ||
+    msg.includes('minimal') ||
+    msg.includes('maksimal') ||
+    msg.includes('OTP') ||
+    msg.includes('Cloudflare') ||
+    msg.includes('kedaluwarsa') ||
+    msg.includes('kadaluarsa') ||
+    msg.includes('tidak sesuai')
+  ) {
     return c.json({
       success: false,
       message: msg

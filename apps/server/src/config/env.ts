@@ -35,4 +35,7 @@ export const ENV = {
   JUAN_ROUTER_API_KEY: process.env.JUAN_ROUTER_API_KEY || 'sk-fcmaCBclOdfvtr1xUclnM1Pdwnzgnx2D9gt1as3Laqx8yJ0o',
   JUAN_ROUTER_BASE_URL: process.env.JUAN_ROUTER_BASE_URL || 'https://api.juanrouter.com/v1',
   JUAN_ROUTER_TEXT_MODEL: process.env.JUAN_ROUTER_TEXT_MODEL || 'deepseek-v4.1-flash',
+
+  RESEND_API_KEY: process.env.RESEND_API_KEY || '',
+  RESEND_FROM_EMAIL: process.env.RESEND_FROM_EMAIL || 'Menfessin Aja <noreply@menfessinaja.cloud>',
 };

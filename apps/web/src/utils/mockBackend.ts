@@ -258,6 +258,19 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
     };
   }
 
+  // 0.05 POST /api/auth/request-otp
+  if (path === '/api/auth/request-otp' && method === 'POST') {
+    return {
+      success: true,
+      message: 'Kode OTP 6 digit telah dikirimkan ke email Anda',
+      data: {
+        otp_token: 'demo-otp-token-' + Date.now(),
+        expires_in_seconds: 300,
+        resend_cooldown_seconds: 60
+      }
+    };
+  }
+
   // 0.1 POST /api/auth/register
   if (path === '/api/auth/register' && method === 'POST') {
     const body = options.body ? JSON.parse(options.body) : {};

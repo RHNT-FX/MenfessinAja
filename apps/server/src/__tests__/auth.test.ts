@@ -116,4 +116,47 @@ describe('Sprint 1: Authentication & Authorization Tests', () => {
     });
     expect(resAdminAdmin.status).toBe(200);
   });
+
+  it('berhasil memverifikasi alur OTP Email 6 digit penuh (requestRegisterOtp -> register)', async () => {
+    const otpEmail = `otp_user_${Date.now()}@gmail.com`;
+    const otpReq = await AuthService.requestRegisterOtp({
+      email: otpEmail,
+      turnstile_token: 'demo-turnstile-token'
+    });
+
+    expect(otpReq.otp_token).toBeDefined();
+    expect(otpReq._test_otp_code).toMatch(/^\d{6}$/);
+
+    // Harus gagal jika kode OTP salah
+    await expect(
+      AuthService.register({
+        email: otpEmail,
+        password: 'passwordAman123',
+        otp_code: otpReq._test_otp_code === '000000' ? '111111' : '000000',
+        otp_token: otpReq.otp_token
+      })
+    ).rejects.toThrow('Kode OTP yang Anda masukkan salah');
+
+    // Harus gagal jika email diubah setelah OTP dikirim
+    await expect(
+      AuthService.register({
+        email: `beda_${otpEmail}`,
+        password: 'passwordAman123',
+        otp_code: otpReq._test_otp_code,
+        otp_token: otpReq.otp_token
+      })
+    ).rejects.toThrow('Alamat email tidak sesuai');
+
+    // Harus berhasil jika kode OTP 6 digit cocok
+    const regResult = await AuthService.register({
+      email: otpEmail,
+      password: 'passwordAman123',
+      otp_code: otpReq._test_otp_code,
+      otp_token: otpReq.otp_token
+    });
+
+    expect(regResult.user.email).toBe(otpEmail);
+    expect(regResult.user.status).toBe('active');
+    expect(regResult.token).toBeDefined();
+  });
 });
