@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { useAuthStore } from '@/stores/auth';
-import { LogOut, Search, ShieldCheck, User } from 'lucide-vue-next';
-import { ref } from 'vue';
+import { LogOut, ShieldCheck, User } from 'lucide-vue-next';
 import { useRoute, useRouter } from 'vue-router';
 
 const authStore = useAuthStore();
 const router = useRouter();
 const route = useRoute();
-const globalSearch = ref('');
 
 function handleLogout() {
   authStore.logout();
@@ -28,19 +26,6 @@ function handleLogout() {
             Papan cerita & kabar kampus
           </span>
         </router-link>
-      </div>
-
-      <!-- Center Search Bar (Sesuai Figma) -->
-      <div class="hidden md:flex flex-1 max-w-xl mx-auto">
-        <div class="relative w-full">
-          <Search class="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            v-model="globalSearch"
-            type="text"
-            placeholder="Cari di sekitar kamu..."
-            class="w-full pl-10 pr-4 py-2 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink placeholder:text-ink-muted/80 transition-colors"
-          />
-        </div>
       </div>
 
       <!-- Right Actions (Sesuai Figma) -->
