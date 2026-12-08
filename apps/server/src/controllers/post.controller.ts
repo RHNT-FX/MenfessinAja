@@ -46,6 +46,30 @@ export class PostController {
   }
 
   /**
+   * GET /api/posts/me
+   * Mengambil daftar riwayat postingan milik akun yang sedang login saja
+   */
+  static async getMyPosts(c: Context) {
+    try {
+      const user = c.get('user');
+      if (!user?.id) {
+        return c.json({ success: false, error: 'Otentikasi diperlukan' }, 401);
+      }
+
+      const result = await PostService.getMyPosts(user.id);
+      return c.json({
+        success: true,
+        data: {
+          items: result.posts,
+          total: result.total,
+        },
+      });
+    } catch (err: any) {
+      return c.json({ success: false, error: err.message || 'Gagal memuat riwayat aktivitas' }, 500);
+    }
+  }
+
+  /**
    * POST /api/posts/preview-moderation
    * Mengevaluasi teks secara instan untuk pratinjau sanitasi privasi & skor AI
    */

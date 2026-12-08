@@ -218,5 +218,41 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       const json = await dupRes.json();
       expect(json.success).toBe(false);
     });
+
+    it('GET /api/posts/me hanya mengembalikan riwayat kiriman milik akun yang sedang login (terisolasi antar akun)', async () => {
+      const otherUserReg = await AuthService.register({
+        email: `isolated_${Date.now()}@gmail.com`,
+        password: 'passwordBaru123',
+        turnstile_token: 'demo-turnstile-token',
+      });
+
+      // Akun baru yang belum pernah posting wajib memiliki riwayat kosong (tidak tercampur akun lain)
+      const emptyRes = await app.request('/api/posts/me', {
+        headers: { Authorization: `Bearer ${otherUserReg.token}` },
+      });
+      expect(emptyRes.status).toBe(200);
+      const emptyJson = await emptyRes.json();
+      expect(emptyJson.data.items).toHaveLength(0);
+
+      // Saat akun baru membuat 1 menfess, hanya 1 menfess miliknya sendiri yang muncul
+      await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${otherUserReg.token}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Ini menfess perdana dari akun baru yang terisolasi.',
+          category_pill: 'Curhat',
+        }),
+      });
+
+      const afterRes = await app.request('/api/posts/me', {
+        headers: { Authorization: `Bearer ${otherUserReg.token}` },
+      });
+      const afterJson = await afterRes.json();
+      expect(afterJson.data.items).toHaveLength(1);
+      expect(afterJson.data.items[0].user_id).toBe(otherUserReg.user.id);
+    });
   });
 });

@@ -154,6 +154,19 @@ export class PostService {
   }
 
   /**
+   * Mengambil seluruh riwayat postingan milik pengguna yang sedang login (semua kategori & status)
+   */
+  static async getMyPosts(userId: string): Promise<{ posts: PostWithMeta[]; total: number }> {
+    return PostRepository.findAll({
+      kategori: 'all',
+      status: 'all',
+      authorId: userId,
+      userId,
+      limit: 100,
+    });
+  }
+
+  /**
    * Membuat listing marketplace C2C baru
    */
   static async createMarketplace(input: {

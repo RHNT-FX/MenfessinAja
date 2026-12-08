@@ -368,6 +368,27 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
     };
   }
 
+  // 0.99 GET /api/posts/me
+  if (path === '/api/posts/me' && method === 'GET') {
+    let currentUserId = '';
+    try {
+      const rawUser = localStorage.getItem('user');
+      if (rawUser) {
+        currentUserId = JSON.parse(rawUser)?.id || '';
+      }
+    } catch {}
+    const posts = getStoredPosts().filter(
+      (p) => Boolean(currentUserId) && p.user_id === currentUserId
+    );
+    return {
+      success: true,
+      data: {
+        items: posts,
+        total: posts.length
+      }
+    };
+  }
+
   // 1. GET /api/posts
   if (path === '/api/posts' && method === 'GET') {
     const nowMs = Date.now();

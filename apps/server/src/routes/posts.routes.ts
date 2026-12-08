@@ -11,6 +11,9 @@ export const postsRouter = new Hono();
 // Feed linimasa publik (optional auth untuk status vote)
 postsRouter.get('/', optionalAuth, PostController.getPosts);
 
+// Riwayat kiriman milik pengguna yang sedang login (semua kategori & status)
+postsRouter.get('/me', requireAuth, PostController.getMyPosts);
+
 // Evaluasi teks instan untuk pratinjau AI & Sanitasi Privasi (bisa dipanggil saat ngetik)
 postsRouter.post('/preview-moderation', PostController.previewModeration);
 

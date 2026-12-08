@@ -146,8 +146,12 @@ export const useAuthStore = defineStore('auth', () => {
           body: JSON.stringify({ email: newEmail })
         });
         if (response.data?.user) {
-          user.value = response.data.user;
-          localStorage.setItem('user', JSON.stringify(response.data.user));
+          if (response.data.token) {
+            setAuth(response.data.user, response.data.token);
+          } else {
+            user.value = response.data.user;
+            localStorage.setItem('user', JSON.stringify(response.data.user));
+          }
           return response.data.user;
         }
       } catch (err: any) {

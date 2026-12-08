@@ -53,6 +53,7 @@ export interface FindPostsOptions {
   limit?: number;
   search?: string;
   userId?: string; // Untuk menentukan user_has_voted
+  authorId?: string; // Filter khusus postingan milik pemilik tertentu (Riwayat Saya)
 }
 
 export interface PostWithMeta extends Post {
@@ -160,6 +161,7 @@ export class PostRepository {
       limit = 20,
       search = '',
       userId,
+      authorId,
     } = options;
 
     if (isSupabaseConfigured) {
@@ -167,6 +169,9 @@ export class PostRepository {
         .from('posts')
         .select('*, comments(count), users(email, status)', { count: 'exact' });
 
+      if (authorId) {
+        query = query.eq('user_id', authorId).neq('status', 'pending_payment');
+      }
       if (kategori && kategori !== 'all') {
         query = query.eq('kategori', kategori);
       }
@@ -176,9 +181,13 @@ export class PostRepository {
         query = query.eq('status', 'approved');
       }
 
-      query = query
-        .order('is_boosted', { ascending: false })
-        .order('created_at', { ascending: false });
+      if (authorId) {
+        query = query.order('created_at', { ascending: false });
+      } else {
+        query = query
+          .order('is_boosted', { ascending: false })
+          .order('created_at', { ascending: false });
+      }
 
       if (search) {
         query = query.ilike('teks_konten', `%${search}%`);
@@ -203,6 +212,12 @@ export class PostRepository {
 
     // In-Memory Fallback
     let allPosts = Array.from(mockPosts.values());
+
+    if (authorId) {
+      allPosts = allPosts.filter(
+        (p) => p.user_id === authorId && p.status !== 'pending_payment'
+      );
+    }
 
     // Filter kategori
     if (kategori && kategori !== 'all') {

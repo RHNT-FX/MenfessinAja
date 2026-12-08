@@ -71,13 +71,29 @@ export class AuthController {
   static async updateProfile(c: Context) {
     const user = c.get('user');
     const body = await c.req.json();
-    if (body.email) {
-      user.email = String(body.email).toLowerCase().trim();
+    if (!body.email || typeof body.email !== 'string') {
+      return c.json({
+        success: false,
+        message: 'Alamat email baru wajib diisi'
+      }, 400);
     }
+    const { UserRepository } = await import('../repositories/user.repository.js');
+    const updated = await UserRepository.updateEmail(user.id, body.email);
+    if (!updated) {
+      return c.json({ success: false, message: 'Pengguna tidak ditemukan' }, 404);
+    }
+    const safeUser = {
+      id: updated.id,
+      email: updated.email,
+      role: updated.role,
+      status: updated.status,
+      created_at: updated.created_at
+    };
+    const newToken = AuthService.generateToken(safeUser);
     return c.json({
       success: true,
       message: 'Profil berhasil diperbarui',
-      data: { user }
+      data: { user: safeUser, token: newToken }
     }, 200);
   }
 

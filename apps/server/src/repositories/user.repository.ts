@@ -160,6 +160,35 @@ export class UserRepository {
     return null;
   }
 
+  static async updateEmail(id: string, newEmail: string): Promise<UserEntity | null> {
+    const normalized = newEmail.toLowerCase().trim();
+    const existing = await this.findByEmail(normalized);
+    if (existing && existing.id !== id) {
+      throw new Error('Alamat email tersebut sudah digunakan oleh akun lain');
+    }
+
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase
+        .from('users')
+        .update({ email: normalized })
+        .eq('id', id)
+        .select()
+        .single();
+
+      if (error) throw new Error(`Gagal memperbarui email: ${error.message}`);
+      return data as UserEntity;
+    }
+
+    const user = await this.findById(id);
+    if (user) {
+      mockUsers.delete(user.email);
+      user.email = normalized;
+      mockUsers.set(normalized, user);
+      return user;
+    }
+    return null;
+  }
+
   static async findAll(options?: {
     status?: UserStatus | 'all';
     search?: string;

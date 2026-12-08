@@ -17,9 +17,10 @@ import {
   Mail,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   User as UserIcon
 } from 'lucide-vue-next';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 const authStore = useAuthStore();
@@ -114,27 +115,81 @@ async function handleUpdatePassword() {
 const activityFilter = ref<'menfess' | 'marketplace' | 'lost_found'>('menfess');
 const myActivities = ref<any[]>([]);
 const isLoadingActivities = ref(false);
+const deletingPostId = ref<string | null>(null);
 
 onMounted(() => {
+  emailInput.value = authStore.user?.email || '';
   loadMyActivities();
 });
 
+watch(
+  () => authStore.user?.id,
+  (newId, oldId) => {
+    emailInput.value = authStore.user?.email || '';
+    if (newId !== oldId) {
+      myActivities.value = [];
+      if (newId) {
+        loadMyActivities();
+      }
+    }
+  }
+);
+
 async function loadMyActivities() {
+  const userId = authStore.user?.id;
+  if (!userId) {
+    myActivities.value = [];
+    return;
+  }
+
   isLoadingActivities.value = true;
   try {
-    const res = await apiFetch('/api/posts');
-    if (res.success && res.data?.items) {
-      // Filter postingan milik user saat ini
-      const userId = authStore.user?.id;
-      myActivities.value = res.data.items.filter((item: any) => {
-        return !userId || item.user_id === userId || item.user_id?.startsWith('00000000-0000');
-      });
+    const res = await apiFetch('/api/posts/me');
+    if (res.success && Array.isArray(res.data?.items)) {
+      // Pastikan hanya kiriman dengan user_id yang sama persis dengan akun aktif saat ini
+      myActivities.value = res.data.items.filter((item: any) => item.user_id === userId);
+    } else {
+      myActivities.value = [];
     }
   } catch {
     myActivities.value = [];
   } finally {
     isLoadingActivities.value = false;
   }
+}
+
+async function handleDeleteMyPost(postId: string) {
+  if (!confirm('Hapus kiriman ini secara permanen?')) return;
+  deletingPostId.value = postId;
+  try {
+    await apiFetch(`/api/posts/${postId}`, { method: 'DELETE' });
+    myActivities.value = myActivities.value.filter((item) => item.id !== postId);
+  } catch (err: any) {
+    alert(err.message || 'Gagal menghapus kiriman');
+  } finally {
+    deletingPostId.value = null;
+  }
+}
+
+const activityCounts = computed(() => ({
+  menfess: myActivities.value.filter((i) => i.kategori === 'menfess').length,
+  marketplace: myActivities.value.filter((i) => i.kategori === 'marketplace').length,
+  lost_found: myActivities.value.filter((i) => i.kategori === 'lost_found').length
+}));
+
+function formatStatusLabel(status?: string): string {
+  if (status === 'approved') return 'Tayang (Disetujui)';
+  if (status === 'flagged') return 'Ditinjau Admin';
+  if (status === 'rejected') return 'Ditolak Admin';
+  if (status === 'resolved') return 'Selesai';
+  return status || 'Menunggu';
+}
+
+function formatStatusBadgeClass(status?: string): string {
+  if (status === 'approved') return 'bg-emerald-100 text-emerald-800';
+  if (status === 'rejected') return 'bg-red-100 text-red-800';
+  if (status === 'resolved') return 'bg-surface-muted text-ink-muted border border-border';
+  return 'bg-amber-100 text-amber-900';
 }
 
 const filteredActivities = computed(() => {
@@ -486,27 +541,38 @@ const userInitials = computed(() => {
             </div>
 
             <!-- Sub Filter Tabs -->
-            <div class="flex items-center gap-2 border-b border-border pb-3 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  @click="activityFilter = 'menfess'"
+                  class="px-3 py-1.5 rounded-sm font-semibold transition-colors cursor-pointer"
+                  :class="activityFilter === 'menfess' ? 'bg-ink text-white' : 'bg-surface border border-border text-ink hover:bg-surface-muted'"
+                >
+                  Menfess Saya ({{ activityCounts.menfess }})
+                </button>
+                <button
+                  @click="activityFilter = 'marketplace'"
+                  class="px-3 py-1.5 rounded-sm font-semibold transition-colors cursor-pointer"
+                  :class="activityFilter === 'marketplace' ? 'bg-ink text-white' : 'bg-surface border border-border text-ink hover:bg-surface-muted'"
+                >
+                  Pasar Kampus ({{ activityCounts.marketplace }})
+                </button>
+                <button
+                  @click="activityFilter = 'lost_found'"
+                  class="px-3 py-1.5 rounded-sm font-semibold transition-colors cursor-pointer"
+                  :class="activityFilter === 'lost_found' ? 'bg-ink text-white' : 'bg-surface border border-border text-ink hover:bg-surface-muted'"
+                >
+                  Lost & Found ({{ activityCounts.lost_found }})
+                </button>
+              </div>
               <button
-                @click="activityFilter = 'menfess'"
-                class="px-3 py-1.5 rounded-sm font-semibold transition-colors"
-                :class="activityFilter === 'menfess' ? 'bg-ink text-white' : 'bg-surface border border-border text-ink hover:bg-surface-muted'"
+                type="button"
+                @click="loadMyActivities"
+                :disabled="isLoadingActivities"
+                class="px-2.5 py-1.5 text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
-                Menfess Saya
-              </button>
-              <button
-                @click="activityFilter = 'marketplace'"
-                class="px-3 py-1.5 rounded-sm font-semibold transition-colors"
-                :class="activityFilter === 'marketplace' ? 'bg-ink text-white' : 'bg-surface border border-border text-ink hover:bg-surface-muted'"
-              >
-                Pasar Kampus
-              </button>
-              <button
-                @click="activityFilter = 'lost_found'"
-                class="px-3 py-1.5 rounded-sm font-semibold transition-colors"
-                :class="activityFilter === 'lost_found' ? 'bg-ink text-white' : 'bg-surface border border-border text-ink hover:bg-surface-muted'"
-              >
-                Lost & Found
+                <RotateCcw class="w-3 h-3" :class="{ 'animate-spin': isLoadingActivities }" />
+                <span>Segarkan</span>
               </button>
             </div>
 
@@ -518,8 +584,8 @@ const userInitials = computed(() => {
 
             <!-- Empty State -->
             <div v-else-if="filteredActivities.length === 0" class="p-8 text-center bg-canvas border border-dashed border-border rounded-sm text-xs text-ink-muted">
-              <p class="font-medium text-ink mb-1">Belum ada riwayat untuk kategori ini.</p>
-              <p class="text-[11px]">Kiriman kamu akan otomatis muncul di sini setelah diterbitkan.</p>
+              <p class="font-medium text-ink mb-1">Belum ada kiriman dari akun ini untuk kategori tersebut.</p>
+              <p class="text-[11px]">Kiriman yang kamu buat menggunakan akun {{ authStore.user?.email }} akan muncul di sini.</p>
             </div>
 
             <!-- List Cards -->
@@ -529,15 +595,15 @@ const userInitials = computed(() => {
                 :key="item.id"
                 class="p-4 bg-canvas border border-border rounded-sm text-xs space-y-2 hover:border-ink/40 transition-colors"
               >
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-primary">
-                    {{ item.extra_meta?.category_pill || item.extra_meta?.judul || item.kategori }}
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-primary truncate">
+                    {{ item.extra_meta?.judul || item.extra_meta?.category_pill || item.kategori }}
                   </span>
                   <span
-                    class="px-2 py-0.5 text-[10px] font-bold rounded-xs"
-                    :class="item.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
+                    class="px-2 py-0.5 text-[10px] font-bold rounded-xs shrink-0"
+                    :class="formatStatusBadgeClass(item.status)"
                   >
-                    {{ item.status === 'approved' ? 'Disetujui' : item.status }}
+                    {{ formatStatusLabel(item.status) }}
                   </span>
                 </div>
 
@@ -550,9 +616,20 @@ const userInitials = computed(() => {
                     <Clock class="w-3 h-3" />
                     <span>{{ formatDate(item.created_at) }}</span>
                   </span>
-                  <span v-if="item.upvotes_count !== undefined">
-                    {{ item.upvotes_count }} Upvote · {{ item.comments_count || 0 }} Komentar
-                  </span>
+                  <div class="flex items-center gap-3">
+                    <span v-if="item.kategori === 'menfess' && item.upvotes_count !== undefined">
+                      {{ item.upvotes_count }} Upvote · {{ item.comments_count || 0 }} Komentar
+                    </span>
+                    <button
+                      type="button"
+                      @click="handleDeleteMyPost(item.id)"
+                      :disabled="deletingPostId === item.id"
+                      class="text-red-700 hover:underline font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 class="w-3 h-3" />
+                      <span>{{ deletingPostId === item.id ? 'Menghapus...' : 'Hapus' }}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
