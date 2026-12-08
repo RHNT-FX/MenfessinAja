@@ -25,9 +25,24 @@ export const LoginSchema = z.object({
   turnstile_token: z.string().min(1, 'Validasi Turnstile anti-bot wajib diisi')
 });
 
+export const RequestPasswordResetOtpSchema = z.object({
+  email: z.string().trim().email('Format email tidak valid'),
+  turnstile_token: z.string().optional(),
+  previous_otp_token: z.string().optional()
+});
+
+export const ResetPasswordSchema = z.object({
+  email: z.string().trim().email('Format email tidak valid'),
+  otp_code: z.string().trim().regex(/^\d{6}$/, 'Kode OTP harus 6 digit angka'),
+  otp_token: z.string().min(1, 'Sesi verifikasi OTP wajib disertakan'),
+  new_password: z.string().min(6, 'Kata sandi baru minimal 6 karakter')
+});
+
 export type RequestRegisterOtpInput = z.infer<typeof RequestRegisterOtpSchema>;
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
+export type RequestPasswordResetOtpInput = z.infer<typeof RequestPasswordResetOtpSchema>;
+export type ResetPasswordInput = z.infer<typeof ResetPasswordSchema>;
 
 // 2. Post Schemas
 export const CreateMenfessSchema = z.object({

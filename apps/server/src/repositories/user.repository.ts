@@ -134,6 +134,32 @@ export class UserRepository {
     return null;
   }
 
+  static async updatePassword(id: string, password_hash: string): Promise<UserEntity | null> {
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase
+        .from('users')
+        .update({ password_hash })
+        .eq('id', id)
+        .select()
+        .single();
+
+      if (error) throw new Error(`Gagal memperbarui kata sandi: ${error.message}`);
+      const updated = data as UserEntity;
+      if (mockUsers.has(updated.email)) {
+        mockUsers.set(updated.email, updated);
+      }
+      return updated;
+    }
+
+    const user = await this.findById(id);
+    if (user) {
+      user.password_hash = password_hash;
+      mockUsers.set(user.email, user);
+      return user;
+    }
+    return null;
+  }
+
   static async findAll(options?: {
     status?: UserStatus | 'all';
     search?: string;

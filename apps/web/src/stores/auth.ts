@@ -163,6 +163,47 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function requestPasswordResetOtp(params: {
+    email: string;
+    turnstile_token?: string;
+    previous_otp_token?: string;
+  }): Promise<{
+    otp_token: string;
+    expires_in_seconds: number;
+    resend_cooldown_seconds: number;
+  }> {
+    isLoading.value = true;
+    try {
+      const response = await apiFetch('/api/auth/forgot-password/request-otp', {
+        method: 'POST',
+        body: JSON.stringify(params)
+      });
+      if (!response?.data?.otp_token) {
+        throw new Error(response?.error || response?.message || 'Gagal mengirim kode OTP pemulihan');
+      }
+      return response.data;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  async function resetPassword(params: {
+    email: string;
+    otp_code: string;
+    otp_token: string;
+    new_password: string;
+  }) {
+    isLoading.value = true;
+    try {
+      return await apiFetch('/api/auth/forgot-password/reset', {
+        method: 'POST',
+        body: JSON.stringify(params)
+      });
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
   async function updatePassword(oldPassword: string, newPassword: string) {
     isLoading.value = true;
     try {
@@ -185,6 +226,8 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     requestRegisterOtp,
     register,
+    requestPasswordResetOtp,
+    resetPassword,
     logout,
     fetchCurrentUser,
     initFromStorage,

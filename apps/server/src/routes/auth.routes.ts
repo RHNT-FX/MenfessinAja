@@ -8,6 +8,8 @@ export const authRouter = new Hono();
 authRouter.post('/request-otp', AuthController.requestOtp);
 authRouter.post('/register', AuthController.register);
 authRouter.post('/login', AuthController.login);
+authRouter.post('/forgot-password/request-otp', AuthController.requestPasswordResetOtp);
+authRouter.post('/forgot-password/reset', AuthController.resetPassword);
 
 // Terproteksi dengan JWT
 authRouter.get('/me', requireAuth, AuthController.me);

@@ -1,4 +1,10 @@
-import { LoginSchema, RegisterSchema, RequestRegisterOtpSchema } from '@menfessin-aja/shared';
+import {
+  LoginSchema,
+  RegisterSchema,
+  RequestPasswordResetOtpSchema,
+  RequestRegisterOtpSchema,
+  ResetPasswordSchema,
+} from '@menfessin-aja/shared';
 import type { Context } from 'hono';
 import { AuthService } from '../services/auth.service.js';
 
@@ -75,7 +81,37 @@ export class AuthController {
     }, 200);
   }
 
+  static async requestPasswordResetOtp(c: Context) {
+    const body = await c.req.json();
+    const validated = RequestPasswordResetOtpSchema.parse(body);
+
+    const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for');
+    const result = await AuthService.requestPasswordResetOtp({
+      ...validated,
+      remoteIp: clientIp
+    });
+
+    return c.json({
+      success: true,
+      message: 'Kode OTP pemulihan kata sandi telah dikirimkan ke email Anda',
+      data: result
+    }, 200);
+  }
+
+  static async resetPassword(c: Context) {
+    const body = await c.req.json();
+    const validated = ResetPasswordSchema.parse(body);
+
+    await AuthService.resetPassword(validated);
+
+    return c.json({
+      success: true,
+      message: 'Kata sandi berhasil diatur ulang. Silakan masuk dengan kata sandi baru Anda.'
+    }, 200);
+  }
+
   static async updatePassword(c: Context) {
+    const user = c.get('user');
     const body = await c.req.json();
     if (!body.old_password || !body.new_password) {
       return c.json({
@@ -83,6 +119,11 @@ export class AuthController {
         message: 'Kata sandi lama dan baru wajib diisi'
       }, 400);
     }
+    await AuthService.changePassword({
+      userId: user.id,
+      oldPassword: String(body.old_password),
+      newPassword: String(body.new_password)
+    });
     return c.json({
       success: true,
       message: 'Kata sandi berhasil diubah'

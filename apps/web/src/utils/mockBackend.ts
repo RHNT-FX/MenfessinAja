@@ -271,6 +271,27 @@ export function handleMockRequest(endpoint: string, options: any = {}): any {
     };
   }
 
+  // 0.06 POST /api/auth/forgot-password/request-otp
+  if (path === '/api/auth/forgot-password/request-otp' && method === 'POST') {
+    return {
+      success: true,
+      message: 'Kode OTP pemulihan kata sandi telah dikirimkan ke email Anda',
+      data: {
+        otp_token: 'demo-reset-otp-token-' + Date.now(),
+        expires_in_seconds: 300,
+        resend_cooldown_seconds: 60
+      }
+    };
+  }
+
+  // 0.07 POST /api/auth/forgot-password/reset
+  if (path === '/api/auth/forgot-password/reset' && method === 'POST') {
+    return {
+      success: true,
+      message: 'Kata sandi berhasil diatur ulang.'
+    };
+  }
+
   // 0.1 POST /api/auth/register
   if (path === '/api/auth/register' && method === 'POST') {
     const body = options.body ? JSON.parse(options.body) : {};

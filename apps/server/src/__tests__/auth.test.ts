@@ -159,4 +159,63 @@ describe('Sprint 1: Authentication & Authorization Tests', () => {
     expect(regResult.user.status).toBe('active');
     expect(regResult.token).toBeDefined();
   });
+
+  it('berhasil mereset kata sandi via OTP Email (Lupa Kata Sandi) dan kode otomatis hangus setelah 1x pakai', async () => {
+    const resetEmail = `reset_${Date.now()}@gmail.com`;
+    await AuthService.register({
+      email: resetEmail,
+      password: 'PasswordLama123',
+      turnstile_token: 'demo-turnstile-token'
+    });
+
+    const resetOtp = await AuthService.requestPasswordResetOtp({
+      email: resetEmail,
+      turnstile_token: 'demo-turnstile-token'
+    });
+    expect(resetOtp._test_otp_code).toMatch(/^\d{6}$/);
+
+    // Kode OTP salah harus ditolak
+    await expect(
+      AuthService.resetPassword({
+        email: resetEmail,
+        otp_code: resetOtp._test_otp_code === '999999' ? '123456' : '999999',
+        otp_token: resetOtp.otp_token,
+        new_password: 'PasswordBaru999'
+      })
+    ).rejects.toThrow('Kode OTP salah');
+
+    // Kode OTP benar berhasil mengganti password
+    await AuthService.resetPassword({
+      email: resetEmail,
+      otp_code: resetOtp._test_otp_code!,
+      otp_token: resetOtp.otp_token,
+      new_password: 'PasswordBaru999'
+    });
+
+    // Login dengan password lama gagal, password baru berhasil
+    await expect(
+      AuthService.login({
+        email: resetEmail,
+        password: 'PasswordLama123',
+        turnstile_token: 'demo-turnstile-token'
+      })
+    ).rejects.toThrow('Kredensial tidak valid');
+
+    const newLogin = await AuthService.login({
+      email: resetEmail,
+      password: 'PasswordBaru999',
+      turnstile_token: 'demo-turnstile-token'
+    });
+    expect(newLogin.user.email).toBe(resetEmail);
+
+    // Anti-replay: memakai ulang kode OTP yang sama setelah sandi berubah wajib gagal
+    await expect(
+      AuthService.resetPassword({
+        email: resetEmail,
+        otp_code: resetOtp._test_otp_code!,
+        otp_token: resetOtp.otp_token,
+        new_password: 'PasswordKetiga000'
+      })
+    ).rejects.toThrow('Kode OTP salah atau sudah pernah digunakan');
+  });
 });

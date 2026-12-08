@@ -44,6 +44,14 @@ const router = createRouter({
       meta: { title: 'Daftar Akun', guestOnly: true }
     },
     {
+      path: '/forgot-password',
+      redirect: { path: '/login', query: { mode: 'forgot' } }
+    },
+    {
+      path: '/lupa-sandi',
+      redirect: { path: '/login', query: { mode: 'forgot' } }
+    },
+    {
       path: '/admin',
       name: 'admin',
       component: AdminDashboardView,
