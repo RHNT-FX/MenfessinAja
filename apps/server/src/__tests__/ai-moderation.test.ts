@@ -100,4 +100,25 @@ describe('Sprint 2 & Contextual AI NLP Moderation Tests (FR-003 & SDD 4.3)', () 
     expect(result.flags).toContain('profanity');
     expect(result.flags).toContain('innuendo_seksual');
   });
+
+  it('menyetujui (approved) penyebutan NIM/kontak yang sudah tersamar apabila konteksnya POSITIF (apresiasi / temuan KTM)', async () => {
+    const positiveNimPost =
+      'Makasih banyak buat kakak NIM 1123**** yang tadi udah bantuin benerin motor mogok di parkiran gedung A, baik banget!';
+    const result = await AiModerationService.evaluateText(positiveNimPost);
+
+    expect(result.isSafe).toBe(true);
+    expect(result.status).toBe('approved');
+    expect(result.aiScore).toBeLessThan(0.70);
+  });
+
+  it('menandai (flagged) penyebutan NIM/kontak apabila konteksnya NEGATIF / mempermalukan / menuduh individu', async () => {
+    const negativeNimPost =
+      'Hati-hati sama anak NIM 1124**** ini tukang ngutang nggak tau diri dan muka dua banget di kampus!';
+    const result = await AiModerationService.evaluateText(negativeNimPost);
+
+    expect(result.isSafe).toBe(false);
+    expect(result.status).toBe('flagged');
+    expect(result.aiScore).toBeGreaterThanOrEqual(0.70);
+    expect(result.flags).toContain('doxxing');
+  });
 });

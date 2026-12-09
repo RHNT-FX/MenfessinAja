@@ -78,18 +78,21 @@ export class PostController {
       const body = await c.req.json();
       const text = typeof body.teks_konten === 'string' ? body.teks_konten : '';
 
-      const { sanitizeContent } = await import('../utils/sanitizer.js');
+      const { maskAdditionalNims, sanitizeContent } = await import('../utils/sanitizer.js');
       const { AiModerationService } = await import('../services/ai-moderation.service.js');
 
       const sanitization = sanitizeContent(text);
       const moderation = await AiModerationService.evaluateText(sanitization.sanitizedText);
+      const extraNimMask = maskAdditionalNims(sanitization.sanitizedText, moderation.detectedNims);
+      const finalSanitizedText = extraNimMask.text;
+      const finalNimMaskedCount = sanitization.nimMaskedCount + extraNimMask.extraCount;
 
       return c.json({
         success: true,
         data: {
           originalText: text,
-          sanitizedText: sanitization.sanitizedText,
-          nimMaskedCount: sanitization.nimMaskedCount,
+          sanitizedText: finalSanitizedText,
+          nimMaskedCount: finalNimMaskedCount,
           phoneMaskedCount: sanitization.phoneMaskedCount,
           aiScore: moderation.aiScore,
           isSafe: moderation.isSafe,

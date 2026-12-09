@@ -23,6 +23,29 @@ describe('Sprint 2: Regex Sanitizer Tests (NFR-002: 100% Akurasi)', () => {
       expect(result.text).toBe(input);
       expect(result.count).toBe(0);
     });
+
+    it('menyamarkan berbagai angkatan & prodi NIM kampus (misal 04221018, 10231045) serta NIM berlabel dari kampus mana pun', () => {
+      const input = 'Selamat buat 04221018 dan mahasiswa NIM 23051204012 serta NRP: 5025211012!';
+      const result = maskNim(input);
+      expect(result.text).toBe('Selamat buat 0422**** dan mahasiswa NIM 2305****12 serta NRP: 5025****12!');
+      expect(result.count).toBe(3);
+    });
+
+    it('tidak salah menyamarkan nominal harga uang, kode voucher, atau ID game mabar', () => {
+      const input = 'Sewa kontrakan Rp 11240000 per tahun, ID ML 11241059, voucher 10229999.';
+      const result = sanitizeContent(input);
+      expect(result.sanitizedText).toBe(input);
+      expect(result.nimMaskedCount).toBe(0);
+      expect(result.phoneMaskedCount).toBe(0);
+    });
+
+    it('tidak memotong nomor HP yang kebetulan mengandung urutan mirip NIM (081211241059)', () => {
+      const input = 'Hubungi WA 081211241059 sekarang.';
+      const result = sanitizeContent(input);
+      expect(result.sanitizedText).toBe('Hubungi WA 0812****59 sekarang.');
+      expect(result.phoneMaskedCount).toBe(1);
+      expect(result.nimMaskedCount).toBe(0);
+    });
   });
 
   describe('Phone Number Masking (Format Seluler Indonesia)', () => {

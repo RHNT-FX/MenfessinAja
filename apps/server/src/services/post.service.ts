@@ -15,7 +15,7 @@ import {
   type ReportReasonCategory,
 } from '@menfessin-aja/shared';
 import { PostRepository, type PostWithMeta } from '../repositories/post.repository.js';
-import { sanitizeContent } from '../utils/sanitizer.js';
+import { maskAdditionalNims, sanitizeContent } from '../utils/sanitizer.js';
 import { AiModerationService, type ModerationResult } from './ai-moderation.service.js';
 
 export interface ClientAiHint {
@@ -58,12 +58,18 @@ export class PostService {
       clientAiHint,
     } = input;
 
-    // 1. Tahap 1: Sanitasi Regex Lokal (NFR-002: 100% Akurasi Penyamaran NIM & No HP)
+    // 1. Tahap 1: Sanitasi Regex Lokal (NFR-002: Penyamaran No HP & NIM Kontekstual)
     const sanitization = sanitizeContent(teksKonten);
-    const sanitizedText = sanitization.sanitizedText;
+    let sanitizedText = sanitization.sanitizedText;
+    let totalNimMasked = sanitization.nimMaskedCount;
 
-    // 2. Tahap 2: Moderasi AI NLP + Upward Safety Floor jika pratinjau sebelumnya sudah mendeteksi pelanggaran
+    // 2. Tahap 2: Moderasi AI NLP + Deteksi NIM Kontekstual Tambahan + Upward Safety Floor
     let moderation = await AiModerationService.evaluateText(sanitizedText);
+    if (moderation.detectedNims && moderation.detectedNims.length > 0) {
+      const extra = maskAdditionalNims(sanitizedText, moderation.detectedNims);
+      sanitizedText = extra.text;
+      totalNimMasked += extra.extraCount;
+    }
     const hintedScore = typeof clientAiHint?.aiScore === 'number' ? clientAiHint.aiScore : 0;
     const hintedUnsafe = clientAiHint?.isSafe === false || hintedScore >= 0.70;
 
@@ -117,7 +123,7 @@ export class PostService {
       wasFlagged: !moderation.isSafe,
       moderation,
       sanitization: {
-        nimMaskedCount: sanitization.nimMaskedCount,
+        nimMaskedCount: totalNimMasked,
         phoneMaskedCount: sanitization.phoneMaskedCount,
       },
     };
