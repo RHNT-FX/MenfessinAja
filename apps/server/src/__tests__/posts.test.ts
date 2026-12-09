@@ -85,10 +85,32 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(res.status).toBe(201);
       const json = await res.json();
       expect(json.success).toBe(true);
-      expect(json.data.teks_konten).toContain('1124****');
+      expect(json.data.teks_konten).toContain('1124**59');
       expect(json.data.teks_konten).toContain('0812****90');
       expect(json.data.teks_konten).not.toContain('11241059');
       expect(json.data.teks_konten).not.toContain('081234567890');
+    });
+
+    it('menyensor penuh NIM singkatan ITK (1159) & nomor HP sekaligus menahan kiriman (flagged 202) jika konteksnya negatif/iseng', async () => {
+      const res = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Si 1159 itu beban kelompok banget, spam aja nomornya 081234567890!',
+          category_pill: 'Curhat',
+        }),
+      });
+
+      expect(res.status).toBe(202);
+      const json = await res.json();
+      expect(json.flagged).toBe(true);
+      expect(json.data.teks_konten).not.toContain('1159');
+      expect(json.data.teks_konten).not.toContain('081234567890');
+      expect(json.data.teks_konten).toContain('****');
+      expect(json.data.teks_konten).toContain('************');
     });
 
     it('menahan menfess toxic/ancaman ke antrean moderasi dengan status flagged (202 Accepted)', async () => {

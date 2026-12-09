@@ -1340,9 +1340,18 @@ function handlePostReported(postId: string) {
 
                 <!-- Sanitasi Preview Info -->
                 <div v-if="aiPreview.nimMaskedCount > 0 || aiPreview.phoneMaskedCount > 0" class="pt-1 space-y-1">
-                  <div class="text-emerald-800 font-medium flex items-center gap-1">
-                    <CheckCircle2 class="w-3.5 h-3.5 shrink-0 text-emerald-700" />
-                    <span>Data pribadi tersanitasi otomatis: {{ aiPreview.nimMaskedCount }} NIM & {{ aiPreview.phoneMaskedCount }} No. HP disamarkan.</span>
+                  <div
+                    class="font-medium flex items-center gap-1"
+                    :class="aiPreview.isSafe ? 'text-emerald-800' : 'text-red-800'"
+                  >
+                    <CheckCircle2 class="w-3.5 h-3.5 shrink-0" :class="aiPreview.isSafe ? 'text-emerald-700' : 'text-red-700'" />
+                    <span>
+                      {{
+                        aiPreview.isSafe
+                          ? `Sensor Parsial (Konteks Baik): ${aiPreview.nimMaskedCount} NIM & ${aiPreview.phoneMaskedCount} No. HP disamarkan sebagian.`
+                          : `Sensor Penuh (Konteks Negatif): ${aiPreview.nimMaskedCount} NIM & ${aiPreview.phoneMaskedCount} No. HP disensor penuh.`
+                      }}
+                    </span>
                   </div>
                   <div class="p-2 bg-surface/80 border border-border/80 rounded-xs text-[11px] font-serif text-ink">
                     <span class="font-sans text-[10px] font-bold uppercase text-ink-muted block mb-0.5">Pratinjau Hasil Sanitasi:</span>

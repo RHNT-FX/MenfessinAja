@@ -15,7 +15,7 @@ import {
   type ReportReasonCategory,
 } from '@menfessin-aja/shared';
 import { PostRepository, type PostWithMeta } from '../repositories/post.repository.js';
-import { maskAdditionalNims, sanitizeContent } from '../utils/sanitizer.js';
+import { sanitizeContent } from '../utils/sanitizer.js';
 import { AiModerationService, type ModerationResult } from './ai-moderation.service.js';
 
 export interface ClientAiHint {
@@ -58,18 +58,8 @@ export class PostService {
       clientAiHint,
     } = input;
 
-    // 1. Tahap 1: Sanitasi Regex Lokal (NFR-002: Penyamaran No HP & NIM Kontekstual)
-    const sanitization = sanitizeContent(teksKonten);
-    let sanitizedText = sanitization.sanitizedText;
-    let totalNimMasked = sanitization.nimMaskedCount;
-
-    // 2. Tahap 2: Moderasi AI NLP + Deteksi NIM Kontekstual Tambahan + Upward Safety Floor
-    let moderation = await AiModerationService.evaluateText(sanitizedText);
-    if (moderation.detectedNims && moderation.detectedNims.length > 0) {
-      const extra = maskAdditionalNims(sanitizedText, moderation.detectedNims);
-      sanitizedText = extra.text;
-      totalNimMasked += extra.extraCount;
-    }
+    // 1. Evaluasi Konteks AI NLP pada teks asli terlebih dahulu agar tahu konteksnya Positif vs Negatif/Iseng
+    let moderation = await AiModerationService.evaluateText(teksKonten);
     const hintedScore = typeof clientAiHint?.aiScore === 'number' ? clientAiHint.aiScore : 0;
     const hintedUnsafe = clientAiHint?.isSafe === false || hintedScore >= 0.70;
 
@@ -87,8 +77,20 @@ export class PostService {
           clientAiHint?.reason ||
           'Konten ditahan otomatis berdasarkan hasil evaluasi risiko AI sebelumnya.',
         engine: 'heuristic',
+        detectedNims: moderation.detectedNims,
+        contextTone: 'negative',
       };
     }
+
+    // 2. Sanitasi Kontekstual:
+    // - Jika Positif / Aman ('partial'): singkatan pujian (misal 1159) tetap utuh, NIM lengkap & No HP hanya sensor tengah (1124**59, 0812****90)
+    // - Jika Negatif / Iseng ('full'): seluruh digit NIM (lengkap maupun singkatan 1159/11077) & No HP disensor penuh (********)!
+    const sanitization = sanitizeContent(teksKonten, {
+      mode: moderation.isSafe ? 'partial' : 'full',
+      extraNims: moderation.detectedNims,
+    });
+    const sanitizedText = sanitization.sanitizedText;
+    const totalNimMasked = sanitization.nimMaskedCount;
 
     // 3. Simpan ke database dengan status hasil evaluasi AI ('approved', 'flagged', atau 'pending_payment')
     // Jika user memilih Superchat berbayar, postingan disimpan sebagai 'pending_payment'

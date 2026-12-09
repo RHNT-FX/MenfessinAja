@@ -78,22 +78,25 @@ export class PostController {
       const body = await c.req.json();
       const text = typeof body.teks_konten === 'string' ? body.teks_konten : '';
 
-      const { maskAdditionalNims, sanitizeContent } = await import('../utils/sanitizer.js');
+      const { sanitizeContent } = await import('../utils/sanitizer.js');
       const { AiModerationService } = await import('../services/ai-moderation.service.js');
 
-      const sanitization = sanitizeContent(text);
-      const moderation = await AiModerationService.evaluateText(sanitization.sanitizedText);
-      const extraNimMask = maskAdditionalNims(sanitization.sanitizedText, moderation.detectedNims);
-      const finalSanitizedText = extraNimMask.text;
-      const finalNimMaskedCount = sanitization.nimMaskedCount + extraNimMask.extraCount;
+      // Evaluasi konteks positif vs negatif pada teks asli terlebih dahulu
+      const moderation = await AiModerationService.evaluateText(text);
+      const maskMode = moderation.isSafe ? 'partial' : 'full';
+      const sanitization = sanitizeContent(text, {
+        mode: maskMode,
+        extraNims: moderation.detectedNims,
+      });
 
       return c.json({
         success: true,
         data: {
           originalText: text,
-          sanitizedText: finalSanitizedText,
-          nimMaskedCount: finalNimMaskedCount,
+          sanitizedText: sanitization.sanitizedText,
+          nimMaskedCount: sanitization.nimMaskedCount,
           phoneMaskedCount: sanitization.phoneMaskedCount,
+          maskMode,
           aiScore: moderation.aiScore,
           isSafe: moderation.isSafe,
           status: moderation.status,

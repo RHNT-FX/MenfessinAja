@@ -1,92 +1,61 @@
 import { describe, expect, it } from 'vitest';
 import { maskNim, maskPhone, sanitizeContent } from '../utils/sanitizer.js';
 
-describe('Sprint 2: Regex Sanitizer Tests (NFR-002: 100% Akurasi)', () => {
-  describe('NIM Masking (Format 1124xxxx)', () => {
-    it('berhasil menyamarkan NIM mahasiswa 11241059 menjadi 1124****', () => {
-      const input = 'Tolong hubungi NIM 11241059 untuk ambil kunci yang jatuh.';
-      const result = maskNim(input);
-      expect(result.text).toBe('Tolong hubungi NIM 1124**** untuk ambil kunci yang jatuh.');
+describe('Sprint 2: Context-Aware ITK NIM & Phone Sanitizer Tests (NFR-002)', () => {
+  describe('Mode Partial (Konteks Positif / Wajar)', () => {
+    it('menyamarkan parsial NIM 8 digit ITK (11241059 -> 1124**59) agar digit awal & akhir tetap terbaca', () => {
+      const input = 'Makasih banyak kak NIM 11241059 udah bantuin tadi!';
+      const result = maskNim(input, 'partial');
+      expect(result.text).toBe('Makasih banyak kak NIM 1124**59 udah bantuin tadi!');
       expect(result.count).toBe(1);
     });
 
-    it('berhasil menyamarkan beberapa NIM dalam satu kalimat', () => {
-      const input = 'Kelompok kami terdiri dari 11240001 dan 11249999.';
-      const result = maskNim(input);
-      expect(result.text).toBe('Kelompok kami terdiri dari 1124**** dan 1124****.');
+    it('menyamarkan parsial NIM 9 digit ITK ekor > 100 (112411077 -> 1124***77)', () => {
+      const input = 'Apresiasi buat 112411077 dan 11241077 yang juara lomba!';
+      const result = maskNim(input, 'partial');
+      expect(result.text).toBe('Apresiasi buat 1124***77 dan 1124**77 yang juara lomba!');
       expect(result.count).toBe(2);
     });
 
-    it('tidak menyamarkan angka non-NIM (bukan 8 digit atau bukan awalan 1124)', () => {
-      const input = 'Kode pos 11240 atau angka 11251059 atau tahun 2026.';
-      const result = maskNim(input);
-      expect(result.text).toBe(input);
-      expect(result.count).toBe(0);
+    it('membiarkan singkatan NIM ITK (misal 1159 / 1077 / 11077) tetap utuh pada konteks pujian positif', () => {
+      const input = 'Buat kak 1159 dan anak 11077 keren banget presentasinya tadi!';
+      const result = sanitizeContent(input, { mode: 'partial', extraNims: ['1159', '11077'] });
+      expect(result.sanitizedText).toBe(input);
+      expect(result.nimMaskedCount).toBe(0);
     });
 
-    it('menyamarkan berbagai angkatan & prodi NIM kampus (misal 04221018, 10231045) serta NIM berlabel dari kampus mana pun', () => {
-      const input = 'Selamat buat 04221018 dan mahasiswa NIM 23051204012 serta NRP: 5025211012!';
-      const result = maskNim(input);
-      expect(result.text).toBe('Selamat buat 0422**** dan mahasiswa NIM 2305****12 serta NRP: 5025****12!');
-      expect(result.count).toBe(3);
-    });
-
-    it('tidak salah menyamarkan nominal harga uang, kode voucher, atau ID game mabar', () => {
-      const input = 'Sewa kontrakan Rp 11240000 per tahun, ID ML 11241059, voucher 10229999.';
-      const result = sanitizeContent(input);
+    it('tidak menyamarkan nominal harga uang, tahun, kode pos, atau ID game mabar', () => {
+      const input = 'Sewa kontrakan tahun 2026 Rp 11240000 per tahun, kode pos 11240, ID ML 11241059.';
+      const result = sanitizeContent(input, { mode: 'partial' });
       expect(result.sanitizedText).toBe(input);
       expect(result.nimMaskedCount).toBe(0);
       expect(result.phoneMaskedCount).toBe(0);
     });
 
-    it('tidak memotong nomor HP yang kebetulan mengandung urutan mirip NIM (081211241059)', () => {
-      const input = 'Hubungi WA 081211241059 sekarang.';
-      const result = sanitizeContent(input);
-      expect(result.sanitizedText).toBe('Hubungi WA 0812****59 sekarang.');
-      expect(result.phoneMaskedCount).toBe(1);
+    it('menyamarkan nomor HP secara parsial (0812****90) dan tidak terpotong sebagai NIM (081211241059)', () => {
+      const input = 'Hubungi WA 081211241059 atau +62 852-1234-5678 ya.';
+      const result = sanitizeContent(input, { mode: 'partial' });
+      expect(result.sanitizedText).toBe('Hubungi WA 0812****59 atau 0852****78 ya.');
+      expect(result.phoneMaskedCount).toBe(2);
       expect(result.nimMaskedCount).toBe(0);
     });
   });
 
-  describe('Phone Number Masking (Format Seluler Indonesia)', () => {
-    it('berhasil menyamarkan nomor 081234567890 menjadi 0812****90', () => {
-      const input = 'Bisa WA ke 081234567890 ya.';
-      const result = maskPhone(input);
-      expect(result.text).toBe('Bisa WA ke 0812****90 ya.');
-      expect(result.count).toBe(1);
+  describe('Mode Full (Konteks Negatif / Iseng / Flagged)', () => {
+    it('menyensor penuh semua digit NIM lengkap (8-9 digit), singkatan ITK (1159/11077), dan Nomor HP saat negatif', () => {
+      const input = 'Hati-hati sama si 1159 dan 112411077 tukang hutang, spam aja WA nya 0812-3456-7890!';
+      const result = sanitizeContent(input, { mode: 'full', extraNims: ['1159'] });
+      expect(result.sanitizedText).toBe(
+        'Hati-hati sama si **** dan ********* tukang hutang, spam aja WA nya ************!'
+      );
+      expect(result.phoneMaskedCount).toBe(1);
+      expect(result.nimMaskedCount).toBeGreaterThanOrEqual(2);
     });
 
-    it('berhasil menyamarkan nomor dengan tanda hubung (0812-3456-7890)', () => {
-      const input = 'Kontak saya di 0812-3456-7890 segera.';
-      const result = maskPhone(input);
-      expect(result.text).toBe('Kontak saya di 0812****90 segera.');
-      expect(result.count).toBe(1);
-    });
-
-    it('berhasil menyamarkan nomor format internasional (+6281234567890)', () => {
-      const input = 'Nomor darurat: +6281234567890.';
-      const result = maskPhone(input);
-      expect(result.text).toBe('Nomor darurat: 0812****90.');
-      expect(result.count).toBe(1);
-    });
-
-    it('berhasil menyamarkan nomor dengan spasi (+62 852 1234 5678)', () => {
-      const input = 'Hubungi penjual di +62 852 1234 5678.';
-      const result = maskPhone(input);
-      expect(result.text).toBe('Hubungi penjual di 0852****78.');
-      expect(result.count).toBe(1);
-    });
-  });
-
-  describe('Pipeline Gabungan sanitizeContent', () => {
-    it('menyamarkan NIM dan nomor HP sekaligus dalam satu postingan menfess', () => {
-      const rawPost = 'Halo kak, aku 11241059 mau cari pemilik dompet. Hubungi aku di 0812-3456-7890!';
-      const { sanitizedText, nimMaskedCount, phoneMaskedCount, totalMasked } = sanitizeContent(rawPost);
-
-      expect(sanitizedText).toBe('Halo kak, aku 1124**** mau cari pemilik dompet. Hubungi aku di 0812****90!');
-      expect(nimMaskedCount).toBe(1);
-      expect(phoneMaskedCount).toBe(1);
-      expect(totalMasked).toBe(2);
+    it('maskPhone mode full menyensor seluruh digit nomor telepon', () => {
+      const res = maskPhone('Spam nomor ini +6281234567890', 'full');
+      expect(res.text).toBe('Spam nomor ini ************');
+      expect(res.count).toBe(1);
     });
   });
 });
