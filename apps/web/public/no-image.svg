@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360" fill="none">
+  <rect width="480" height="360" fill="#E6E4DD"/>
+  <g stroke="#8E8C84" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="196" y="116" width="88" height="68" rx="6" fill="#EFEDE6"/>
+    <circle cx="220" cy="138" r="7" fill="#8E8C84" stroke="none"/>
+    <path d="M204 176L230 150L248 166L262 154L276 176"/>
+    <line x1="190" y1="110" x2="290" y2="190"/>
+  </g>
+  <text x="240" y="218" text-anchor="middle" fill="#6E6C65" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" letter-spacing="1.5">NO IMAGE</text>
+  <text x="240" y="238" text-anchor="middle" fill="#8E8C84" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="11" font-weight="500">Tidak ada foto dilampirkan</text>
+</svg>

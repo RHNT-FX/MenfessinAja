@@ -4,6 +4,7 @@ import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import { compressImageToWebp } from '@/utils/imageCompressor';
+import { normalizePostImage } from '@/utils/noImage';
 import {
   calculateMarketplaceBoostDiscount,
   calculateMarketplaceBoostPrice,
@@ -20,6 +21,7 @@ import {
   Clock,
   Flag,
   Image as ImageIcon,
+  ImageOff,
   Loader2,
   Plus,
   QrCode,
@@ -468,7 +470,7 @@ async function loadMarketplace() {
         location: item.extra_meta?.lokasi || 'Sekitar kampus',
         is_boosted: item.is_boosted,
         status: item.extra_meta?.status_barang || (item.status === 'resolved' ? 'Terjual' : 'Tersedia'),
-        image: item.media_url || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80',
+        image: normalizePostImage(item.media_url),
         description: item.teks_konten,
         sellerWa: item.extra_meta?.whatsapp || '081234567890',
         created_at: item.created_at,
@@ -541,7 +543,7 @@ async function handleCreateProduct() {
         location: formLocation.value || 'Sekitar kampus',
         is_boosted: res.data.is_boosted,
         status: 'Tersedia',
-        image: res.data.media_url || imagePreview.value || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80',
+        image: normalizePostImage(res.data.media_url || imagePreview.value),
         description: res.data.teks_konten,
         sellerWa: formWa.value || '081234567890',
         created_at: res.data.created_at || new Date().toISOString(),
@@ -732,12 +734,22 @@ function formatRupiah(num: number) {
           >
             <div>
               <!-- Product Image Container -->
-              <div class="w-full h-40 bg-canvas rounded-xs overflow-hidden mb-3 relative border border-border/40">
+              <div class="w-full h-40 bg-surface-muted rounded-xs overflow-hidden mb-3 relative border border-border/60">
                 <img
+                  v-if="prod.image"
                   :src="prod.image"
                   :alt="prod.title"
+                  @error="prod.image = ''"
                   class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                 />
+                <div
+                  v-else
+                  class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none"
+                >
+                  <ImageOff class="w-7 h-7 opacity-55 mb-1.5" />
+                  <span class="text-[10px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
+                  <span class="text-[9px] opacity-60">Tidak ada foto</span>
+                </div>
                 <!-- Boosted Badge (Aktif sesuai hari yang dipilih, lalu kembali jadi biasa) -->
                 <span
                   v-if="isItemBoostActive(prod)"
@@ -805,12 +817,22 @@ function formatRupiah(num: number) {
             </div>
 
             <!-- Big Image Preview -->
-            <div class="w-full h-52 bg-canvas rounded-xs overflow-hidden mb-4 border border-border">
+            <div class="w-full h-52 bg-surface-muted rounded-xs overflow-hidden mb-4 border border-border">
               <img
+                v-if="selectedProduct.image"
                 :src="selectedProduct.image"
                 :alt="selectedProduct.title"
+                @error="selectedProduct.image = ''"
                 class="w-full h-full object-cover"
               />
+              <div
+                v-else
+                class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none"
+              >
+                <ImageOff class="w-9 h-9 opacity-55 mb-1.5" />
+                <span class="text-[11px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
+                <span class="text-[10px] opacity-60">Penjual tidak melampirkan foto</span>
+              </div>
             </div>
 
             <h2 class="font-serif text-xl text-ink font-normal mb-1">

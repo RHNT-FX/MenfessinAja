@@ -7,11 +7,13 @@ import { apiFetch } from '@/utils/api';
 import {
   Flag,
   Image as ImageIcon,
+  ImageOff,
   Loader2,
   Search,
   X
 } from 'lucide-vue-next';
 import { compressImageToWebp } from '@/utils/imageCompressor';
+import { normalizePostImage } from '@/utils/noImage';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
@@ -133,7 +135,7 @@ async function loadReports() {
           location: item.extra_meta?.lokasi || 'Kampus',
           time: new Date(item.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
           description: item.teks_konten,
-          image: item.media_url || 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=400&auto=format&fit=crop&q=80',
+          image: normalizePostImage(item.media_url),
           actionText: isResolved
             ? '✓ Sudah diselesaikan'
             : tipeRaw === 'Ditemukan'
@@ -210,7 +212,7 @@ async function handleSubmitReport() {
         location: formLokasi.value,
         time: 'Hari ini · Baru saja',
         description: res.data.teks_konten,
-        image: res.data.media_url || 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=400&auto=format&fit=crop&q=80',
+        image: normalizePostImage(res.data.media_url || imagePreview.value),
         actionText: reportType.value === 'ditemukan' ? 'Ini mungkin punya saya ↗' : 'Saya menemukan barang ini ↗',
         isResolved: false
       };
@@ -354,12 +356,22 @@ function handleItemReported(postId: string) {
             class="bg-surface border border-border p-4 rounded-sm flex flex-col sm:flex-row gap-4 hover:border-ink/40 transition-colors"
           >
             <!-- Thumbnail Image -->
-            <div class="w-full sm:w-36 h-36 shrink-0 bg-surface-muted rounded-xs overflow-hidden">
+            <div class="w-full sm:w-36 h-36 shrink-0 bg-surface-muted border border-border/60 rounded-xs overflow-hidden">
               <img
+                v-if="item.image"
                 :src="item.image"
                 :alt="item.title"
+                @error="item.image = ''"
                 class="w-full h-full object-cover"
               />
+              <div
+                v-else
+                class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none"
+              >
+                <ImageOff class="w-6 h-6 opacity-55 mb-1" />
+                <span class="text-[10px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
+                <span class="text-[9px] opacity-60">Tidak ada foto</span>
+              </div>
             </div>
 
             <!-- Content -->

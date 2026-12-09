@@ -214,7 +214,7 @@ export class PostService {
       user_id: userId,
       kategori: 'marketplace',
       teks_konten: sanitizedDesc,
-      media_url: mediaUrl || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=600&auto=format&fit=crop&q=80',
+      media_url: mediaUrl || null,
       ai_score: moderation.aiScore,
       status: initialStatus,
       is_boosted: false, // Hanya aktif setelah pembayaran settlement
@@ -289,7 +289,7 @@ export class PostService {
       user_id: userId,
       kategori: 'lost_found',
       teks_konten: sanitizedDesc,
-      media_url: mediaUrl || 'https://images.unsplash.com/photo-1582139329536-e7284fece509?w=400&auto=format&fit=crop&q=80',
+      media_url: mediaUrl || null,
       ai_score: moderation.aiScore,
       status: moderation.isSafe ? 'approved' : 'flagged',
       is_boosted: false,
