@@ -28,8 +28,7 @@ import {
   Search,
   Sparkles,
   Trash2,
-  X,
-  Zap
+  X
 } from 'lucide-vue-next';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -161,7 +160,6 @@ interface BoostCheckoutState {
 
 const activeBoostCheckout = ref<BoostCheckoutState | null>(null);
 const pendingCreatedProduct = ref<MarketplaceItem | null>(null);
-const isPayingBoost = ref(false);
 const isOpeningBoostQris = ref(false);
 let boostPollInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -275,48 +273,6 @@ async function triggerBoostSnapPay(tokenToUse?: string) {
     console.warn('[Midtrans] Gagal membuka Snap:', err);
   } finally {
     isOpeningBoostQris.value = false;
-  }
-}
-
-async function handleSimulateBoostPayment() {
-  if (!activeBoostCheckout.value) return;
-  isPayingBoost.value = true;
-  try {
-    const res = await apiFetch(`/api/transactions/${activeBoostCheckout.value.orderId}/simulate`, {
-      method: 'POST'
-    });
-    if (res.success) {
-      const activeDays =
-        res.data?.durationDays || activeBoostCheckout.value.durationDays || boostDurationDays.value;
-      activeBoostCheckout.value.status = 'settlement';
-      if (pendingCreatedProduct.value) {
-        products.value.unshift(
-          buildActivatedBoostItem(pendingCreatedProduct.value, activeDays, res.data?.boostExpiresAt)
-        );
-        selectedProduct.value = products.value[0];
-        pendingCreatedProduct.value = null;
-      } else {
-        const idx = products.value.findIndex((p) => p.id === activeBoostCheckout.value?.postId);
-        if (idx !== -1) {
-          products.value[idx] = buildActivatedBoostItem(
-            products.value[idx],
-            activeDays,
-            res.data?.boostExpiresAt
-          );
-          if (selectedProduct.value?.id === products.value[idx].id) {
-            selectedProduct.value = products.value[idx];
-          }
-        }
-      }
-      stopBoostPolling();
-      setTimeout(() => {
-        closeCreateModal(false);
-      }, 1500);
-    }
-  } catch (err: any) {
-    alert(err.message || 'Gagal simulasi pembayaran');
-  } finally {
-    isPayingBoost.value = false;
   }
 }
 
@@ -910,32 +866,37 @@ function formatRupiah(num: number) {
     <!-- PASANG IKLAN MODAL -->
     <div
       v-if="isCreateOpen"
-      class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
     >
-      <div class="bg-canvas border border-border w-full max-w-lg p-6 sm:p-8 rounded-sm shadow-2xl relative my-8">
-        <button
-          @click="closeCreateModal(true)"
-          class="absolute top-5 right-5 text-ink-muted hover:text-ink p-1 transition-colors cursor-pointer"
-          title="Tutup & Batalkan"
-        >
-          <X class="w-5 h-5" />
-        </button>
+      <div class="bg-canvas border border-border w-full max-w-lg rounded-sm shadow-2xl relative flex flex-col max-h-[90vh] overflow-hidden">
+        <!-- Fixed Header -->
+        <div class="px-5 pt-5 pb-3 sm:px-7 sm:pt-6 border-b border-border/60 shrink-0 relative pr-12">
+          <button
+            @click="closeCreateModal(true)"
+            class="absolute top-4 right-4 sm:top-5 sm:right-5 text-ink-muted hover:text-ink p-1 transition-colors cursor-pointer"
+            title="Tutup & Batalkan"
+          >
+            <X class="w-5 h-5" />
+          </button>
 
-        <div class="mb-4">
           <div class="text-[10px] font-bold text-ink-muted uppercase tracking-wider">PASAR KAMPUS</div>
           <h2 class="font-serif text-2xl text-ink font-normal mt-0.5">
             {{ activeBoostCheckout ? 'Pembayaran Boost Listing' : 'Pasang Iklan Barang' }}
           </h2>
         </div>
 
+        <!-- Scrollable Body -->
+        <div class="p-5 sm:px-7 sm:py-5 overflow-y-auto flex-1">
         <!-- TAMPILAN PEMBAYARAN BOOST JIKA SEDANG CHECKOUT -->
         <div v-if="activeBoostCheckout" class="space-y-4 text-xs">
-          <div class="p-3.5 bg-primary-soft border border-primary/30 rounded-sm">
-            <div class="flex items-center justify-between text-xs mb-1">
-              <span class="font-bold text-primary flex items-center gap-1.5">
-                <Sparkles class="w-4 h-4" />
-                Boost Listing (Sematkan Teratas)
-              </span>
+          <!-- Kartu Status Pembayaran / Transaksi -->
+          <div class="bg-surface border border-border rounded-sm p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2 pb-3 border-b border-border/70">
+              <div class="flex items-center gap-2 font-bold text-ink">
+                <CheckCircle2 v-if="activeBoostCheckout.status === 'settlement'" class="w-4 h-4 text-emerald-700 shrink-0" />
+                <Loader2 v-else class="w-4 h-4 text-amber-600 animate-spin shrink-0" />
+                <span>Status Transaksi</span>
+              </div>
               <span
                 class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
                 :class="activeBoostCheckout.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
@@ -943,37 +904,39 @@ function formatRupiah(num: number) {
                 {{ activeBoostCheckout.status === 'settlement' ? '✓ Lunas' : 'Menunggu Pembayaran' }}
               </span>
             </div>
-            <p class="text-[11px] text-ink-muted leading-relaxed">
-              Iklan Anda telah dibuat. Selesaikan pembayaran QRIS
-              <strong>{{ formatRupiah(activeBoostCheckout.grossAmount) }}</strong> untuk menyematkannya di posisi teratas selama
-              <strong>{{ activeBoostCheckout.durationDays }} hari ({{ activeBoostCheckout.durationDays * 24 }} jam)</strong>, setelah itu otomatis kembali menjadi listing biasa.
-            </p>
-          </div>
 
-          <!-- QRIS Display Card -->
-          <div class="bg-surface border border-dashed border-border p-5 rounded-sm text-center">
-            <div class="w-36 h-36 mx-auto bg-canvas border border-border flex flex-col items-center justify-center p-2 rounded-xs shadow-xs relative">
-              <QrCode class="w-24 h-24 text-ink" />
-              <span class="text-[9px] font-bold text-ink tracking-widest mt-1">QRIS STANDAR</span>
-              <div
-                v-if="activeBoostCheckout.status === 'settlement'"
-                class="absolute inset-0 bg-emerald-700/95 text-white flex flex-col items-center justify-center p-2 rounded-xs"
-              >
-                <CheckCircle2 class="w-8 h-8 mb-1" />
-                <span class="text-[10px] font-bold">LUNAS</span>
+            <div class="space-y-2 text-[11px]">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Order ID</span>
+                <span class="font-mono font-semibold text-ink text-right break-all">{{ activeBoostCheckout.orderId }}</span>
               </div>
-            </div>
-
-            <div class="text-[11px] font-mono text-ink-muted mt-2">
-              Order ID: {{ activeBoostCheckout.orderId }} · Durasi: <strong>{{ activeBoostCheckout.durationDays }} Hari</strong> · Total: <strong>{{ formatRupiah(activeBoostCheckout.grossAmount) }}</strong>
-            </div>
-            <div class="text-[10px] text-ink-muted mt-1">
-              Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Layanan</span>
+                <span class="font-semibold text-primary flex items-center gap-1 text-right">
+                  <Sparkles class="w-3.5 h-3.5 shrink-0" />
+                  <span>Boost Listing ({{ activeBoostCheckout.durationDays }} Hari / {{ activeBoostCheckout.durationDays * 24 }} Jam)</span>
+                </span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Total Pembayaran</span>
+                <span class="font-bold text-ink text-sm">
+                  {{ formatRupiah(activeBoostCheckout.grossAmount) }}
+                </span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Status</span>
+                <span
+                  class="font-semibold"
+                  :class="activeBoostCheckout.status === 'settlement' ? 'text-emerald-700' : 'text-amber-800'"
+                >
+                  {{ activeBoostCheckout.status === 'settlement' ? 'Lunas (Settlement)' : 'Menunggu Pembayaran QRIS' }}
+                </span>
+              </div>
             </div>
           </div>
 
           <!-- Actions -->
-          <div v-if="activeBoostCheckout.status === 'pending'" class="space-y-2 pt-1">
+          <div v-if="activeBoostCheckout.status === 'pending'" class="space-y-2.5 pt-1">
             <button
               type="button"
               @click="triggerBoostSnapPay()"
@@ -982,35 +945,26 @@ function formatRupiah(num: number) {
             >
               <Loader2 v-if="isOpeningBoostQris" class="w-3.5 h-3.5 animate-spin" />
               <QrCode v-else class="w-3.5 h-3.5" />
-              <span>{{ isOpeningBoostQris ? 'Menghubungkan Midtrans...' : '📱 Buka Pop-up QRIS Midtrans' }}</span>
+              <span>{{ isOpeningBoostQris ? 'Menghubungkan Midtrans...' : 'Buka Pop-up QRIS Midtrans' }}</span>
             </button>
-
-            <button
-              type="button"
-              @click="handleSimulateBoostPayment"
-              :disabled="isPayingBoost"
-              class="w-full py-2 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-              title="Simulasikan pembayaran QRIS sukses untuk pengujian instan"
-            >
-              <Loader2 v-if="isPayingBoost" class="w-3.5 h-3.5 animate-spin" />
-              <Zap v-else class="w-3.5 h-3.5" />
-              <span>{{ isPayingBoost ? 'Memproses Webhook...' : '⚡ Simulasikan Bayar Lunas (Demo)' }}</span>
-            </button>
+            <p class="text-[10px] text-ink-muted text-center">
+              Jika pop-up Midtrans sempat tertutup (tombol X), klik tombol di atas untuk membukanya kembali.
+            </p>
 
             <div class="pt-2 border-t border-border space-y-1.5">
-              <div class="text-[10px] text-ink-muted text-center">Batal bayar atau tutup pop-up?</div>
+              <div class="text-[10px] text-ink-muted text-center">Batal bayar Boost Listing?</div>
               <div class="grid grid-cols-2 gap-2">
                 <button
                   type="button"
                   @click="handleKeepAsNormalListing"
-                  class="py-1.5 px-2 bg-surface border border-border hover:bg-surface-muted text-ink text-[11px] font-semibold rounded-xs transition-colors text-center"
+                  class="py-1.5 px-2 bg-surface border border-border hover:bg-surface-muted text-ink text-[11px] font-semibold rounded-xs transition-colors text-center cursor-pointer"
                 >
                   Tetap Pasang Biasa
                 </button>
                 <button
                   type="button"
                   @click="handleCancelAndDeleteListing"
-                  class="py-1.5 px-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 text-[11px] font-semibold rounded-xs transition-colors text-center flex items-center justify-center gap-1"
+                  class="py-1.5 px-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 text-[11px] font-semibold rounded-xs transition-colors text-center flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Trash2 class="w-3 h-3" />
                   <span>Hapus Iklan</span>
@@ -1029,8 +983,8 @@ function formatRupiah(num: number) {
             </div>
             <button
               type="button"
-              @click="closeCreateModal"
-              class="w-full py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xs transition-colors"
+              @click="closeCreateModal(false)"
+              class="w-full py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xs transition-colors cursor-pointer"
             >
               Selesai & Lihat Katalog
             </button>
@@ -1285,6 +1239,7 @@ function formatRupiah(num: number) {
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
 

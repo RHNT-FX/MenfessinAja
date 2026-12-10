@@ -27,8 +27,7 @@ import {
   Sparkles,
   Trash2,
   Wand2,
-  X,
-  Zap
+  X
 } from 'lucide-vue-next';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -190,7 +189,6 @@ interface CheckoutState {
 
 const activeCheckout = ref<CheckoutState | null>(null);
 const pendingCreatedPost = ref<FeedPost | null>(null);
-const isPaying = ref(false);
 const isOpeningQris = ref(false);
 let pollInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -314,45 +312,6 @@ async function triggerSnapPay(tokenToUse?: string) {
     console.warn('[Midtrans] Gagal membuka Snap:', err);
   } finally {
     isOpeningQris.value = false;
-  }
-}
-
-async function handleSimulatePayment() {
-  if (!activeCheckout.value) return;
-  isPaying.value = true;
-  try {
-    const res = await apiFetch(`/api/transactions/${activeCheckout.value.orderId}/simulate`, {
-      method: 'POST'
-    });
-    if (res.success) {
-      activeCheckout.value.status = 'settlement';
-      if (pendingCreatedPost.value) {
-        const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
-        posts.value.unshift(
-          buildActivatedSuperchatPost(pendingCreatedPost.value, res.data?.boostExpiresAt)
-        );
-        pendingCreatedPost.value = null;
-        ensurePublishedPostVisible(publishedPill);
-      } else {
-        const idx = posts.value.findIndex((p) => p.id === activeCheckout.value?.postId);
-        if (idx !== -1) {
-          posts.value[idx] = buildActivatedSuperchatPost(posts.value[idx], res.data?.boostExpiresAt);
-        }
-      }
-      stopStatusPolling();
-      composeResult.value = {
-        success: true,
-        flagged: false,
-        message: '✓ Simulasi Pembayaran Sukses! Menfess Anda kini disematkan di posisi teratas.'
-      };
-      setTimeout(() => {
-        closeCreateModal(false);
-      }, 1500);
-    }
-  } catch (err: any) {
-    alert(err.message || 'Gagal simulasi pembayaran');
-  } finally {
-    isPaying.value = false;
   }
 }
 
@@ -1137,50 +1096,86 @@ function handlePostReported(postId: string) {
         <div class="p-5 sm:px-7 sm:py-5 overflow-y-auto flex-1">
         <!-- TAMPILAN PEMBAYARAN SUPERCHAT JIKA SEDANG CHECKOUT -->
         <div v-if="activeCheckout" class="space-y-4 text-xs">
-          <div class="p-3.5 bg-primary-soft border border-primary/30 rounded-sm">
-            <div class="flex items-center justify-between text-xs mb-1">
-              <span class="font-bold text-primary flex items-center gap-1.5">
-                <Sparkles class="w-4 h-4" />
-                Superchat / Pinned Post
-              </span>
+          <!-- Kartu Status Pembayaran / Transaksi -->
+          <div class="bg-surface border border-border rounded-sm p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2 pb-3 border-b border-border/70">
+              <div class="flex items-center gap-2 font-bold text-ink">
+                <CheckCircle2 v-if="activeCheckout.status === 'settlement'" class="w-4 h-4 text-emerald-700 shrink-0" />
+                <Loader2 v-else-if="activeCheckout.status === 'pending'" class="w-4 h-4 text-amber-600 animate-spin shrink-0" />
+                <AlertTriangle v-else class="w-4 h-4 text-red-600 shrink-0" />
+                <span>Status Transaksi</span>
+              </div>
               <span
                 class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
-                :class="activeCheckout.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
+                :class="
+                  activeCheckout.status === 'settlement'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : activeCheckout.status === 'expire'
+                    ? 'bg-red-100 text-red-800'
+                    : 'bg-amber-100 text-amber-900'
+                "
               >
-                {{ activeCheckout.status === 'settlement' ? '✓ Lunas' : 'Menunggu Pembayaran' }}
+                {{
+                  activeCheckout.status === 'settlement'
+                    ? '✓ Lunas'
+                    : activeCheckout.status === 'expire'
+                    ? 'Kedaluwarsa'
+                    : 'Menunggu Pembayaran'
+                }}
               </span>
             </div>
-            <p class="text-[11px] text-ink-muted leading-relaxed">
-              Draf menfess Anda telah dibuat. Selesaikan pembayaran QRIS
-              <strong>Rp{{ activeCheckout.grossAmount.toLocaleString('id-ID') }}</strong> untuk menyematkannya di urutan teratas linimasa selama
-              <strong>24 jam</strong>, setelah itu otomatis kembali menjadi menfess biasa.
-            </p>
-          </div>
 
-          <!-- QRIS Display Card -->
-          <div class="bg-surface border border-dashed border-border p-5 rounded-sm text-center">
-            <div class="w-36 h-36 mx-auto bg-canvas border border-border flex flex-col items-center justify-center p-2 rounded-xs shadow-xs relative">
-              <QrCode class="w-24 h-24 text-ink" />
-              <span class="text-[9px] font-bold text-ink tracking-widest mt-1">QRIS STANDAR</span>
-              <div
-                v-if="activeCheckout.status === 'settlement'"
-                class="absolute inset-0 bg-emerald-700/95 text-white flex flex-col items-center justify-center p-2 rounded-xs"
-              >
-                <CheckCircle2 class="w-8 h-8 mb-1" />
-                <span class="text-[10px] font-bold">LUNAS</span>
+            <div class="space-y-2 text-[11px]">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Order ID</span>
+                <span class="font-mono font-semibold text-ink text-right break-all">{{ activeCheckout.orderId }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Layanan</span>
+                <span class="font-semibold text-primary flex items-center gap-1">
+                  <Sparkles class="w-3.5 h-3.5" />
+                  <span>Superchat / Pinned Post (24 Jam)</span>
+                </span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Total Pembayaran</span>
+                <span class="font-bold text-ink text-sm">
+                  Rp{{ activeCheckout.grossAmount.toLocaleString('id-ID') }}
+                </span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-ink-muted">Status</span>
+                <span
+                  class="font-semibold"
+                  :class="
+                    activeCheckout.status === 'settlement'
+                      ? 'text-emerald-700'
+                      : activeCheckout.status === 'expire'
+                      ? 'text-red-700'
+                      : 'text-amber-800'
+                  "
+                >
+                  {{
+                    activeCheckout.status === 'settlement'
+                      ? 'Lunas (Settlement)'
+                      : activeCheckout.status === 'expire'
+                      ? 'Kedaluwarsa'
+                      : 'Menunggu Pembayaran QRIS'
+                  }}
+                </span>
               </div>
             </div>
+          </div>
 
-            <div class="text-[11px] font-mono text-ink-muted mt-2">
-              Order ID: {{ activeCheckout.orderId }} · Durasi: <strong>24 Jam</strong> · Total: <strong>Rp{{ activeCheckout.grossAmount.toLocaleString('id-ID') }}</strong>
-            </div>
-            <div class="text-[10px] text-ink-muted mt-1">
-              Pindai dengan GoPay, OVO, Dana, BCA, atau Livin Mandiri.
-            </div>
+          <div
+            v-if="composeResult && activeCheckout.status === 'pending'"
+            class="p-3 rounded-sm text-[11px] font-medium bg-amber-50 border border-amber-200 text-amber-900"
+          >
+            {{ composeResult.message }}
           </div>
 
           <!-- Action Buttons when activeCheckout is pending -->
-          <div v-if="activeCheckout.status === 'pending'" class="space-y-2 pt-1">
+          <div v-if="activeCheckout.status === 'pending'" class="space-y-2.5 pt-1">
             <button
               type="button"
               @click="triggerSnapPay()"
@@ -1189,23 +1184,14 @@ function handlePostReported(postId: string) {
             >
               <Loader2 v-if="isOpeningQris" class="w-3.5 h-3.5 animate-spin" />
               <QrCode v-else class="w-3.5 h-3.5" />
-              <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : '📱 Buka Pop-up QRIS Midtrans' }}</span>
+              <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : 'Buka Pop-up QRIS Midtrans' }}</span>
             </button>
-
-            <button
-              type="button"
-              @click="handleSimulatePayment"
-              :disabled="isPaying"
-              class="w-full py-2 bg-emerald-700 hover:bg-emerald-800 active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-              title="Simulasikan pembayaran QRIS sukses untuk pengujian instan"
-            >
-              <Loader2 v-if="isPaying" class="w-3.5 h-3.5 animate-spin" />
-              <Zap v-else class="w-3.5 h-3.5" />
-              <span>{{ isPaying ? 'Memproses Webhook...' : '⚡ Simulasikan Bayar Lunas (Demo)' }}</span>
-            </button>
+            <p class="text-[10px] text-ink-muted text-center">
+              Jika pop-up Midtrans sempat tertutup (tombol X), klik tombol di atas untuk membukanya kembali.
+            </p>
 
             <div class="pt-2 border-t border-border space-y-1.5">
-              <div class="text-[10px] text-ink-muted text-center">Batal bayar atau tutup pop-up?</div>
+              <div class="text-[10px] text-ink-muted text-center">Batal bayar Superchat?</div>
               <div class="grid grid-cols-2 gap-2">
                 <button
                   type="button"
