@@ -443,7 +443,7 @@ async function loadMarketplace() {
           price: item.extra_meta?.harga || 0,
           category: condKey === 'baru' ? 'Barang Baru' : 'Barang Bekas',
           conditionKey: condKey,
-          condition: condKey === 'baru' ? 'Baru' : 'Bekas, kondisi baik',
+          condition: condKey === 'baru' ? 'Baru' : 'Bekas',
           negotiable: 'Bisa nego wajar',
           location: item.extra_meta?.lokasi || 'Sekitar kampus',
           is_boosted: item.is_boosted,
@@ -521,7 +521,7 @@ async function handleCreateProduct() {
         price: res.data.extra_meta?.harga || Number(formPrice.value),
         category: conditionLabel,
         conditionKey: formCondition.value,
-        condition: formCondition.value === 'baru' ? 'Baru' : 'Bekas, kondisi baik',
+        condition: formCondition.value === 'baru' ? 'Baru' : 'Bekas',
         negotiable: 'Bisa nego wajar',
         location: formLocation.value || 'Sekitar kampus',
         is_boosted: res.data.is_boosted,
@@ -1082,7 +1082,7 @@ function formatRupiah(num: number) {
                 v-model="formCondition"
                 class="w-full p-2.5 bg-surface border border-border rounded-sm focus:outline-none focus:border-ink"
               >
-                <option value="bekas">Bekas (Layak)</option>
+                <option value="bekas">Bekas</option>
                 <option value="baru">Baru</option>
               </select>
             </div>
