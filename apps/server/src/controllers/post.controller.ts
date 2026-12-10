@@ -149,12 +149,23 @@ export class PostController {
         clientAiHint,
       });
 
+      const moderationMeta = {
+        aiScore: result.moderation.aiScore,
+        isSafe: result.moderation.isSafe,
+        status: result.moderation.status,
+        flags: result.moderation.flags,
+        reason: result.moderation.reason,
+        engine: result.moderation.engine,
+      };
+
       if (result.wasFlagged) {
         return c.json({
           success: true,
           flagged: true,
           message: 'Menfess Anda terdeteksi memerlukan moderasi dan sedang ditinjau oleh admin.',
           data: result.post,
+          sanitization: result.sanitization,
+          moderation: moderationMeta,
         }, 202);
       }
 
@@ -163,6 +174,8 @@ export class PostController {
         flagged: false,
         message: 'Menfess berhasil dikirim dan ditayangkan!',
         data: result.post,
+        sanitization: result.sanitization,
+        moderation: moderationMeta,
       }, 201);
     } catch (err: any) {
       return c.json({ success: false, error: err.message || 'Gagal mengirim menfess' }, 500);

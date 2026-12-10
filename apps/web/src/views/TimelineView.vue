@@ -116,70 +116,53 @@ interface AiPreviewData {
   model?: string;
 }
 
+// Hasil evaluasi AI hanya diisi SETELAH tombol Kirim ditekan (hemat token, tanpa evaluasi saat mengetik)
 const aiPreview = ref<AiPreviewData | null>(null);
-const isCheckingAi = ref(false);
-const isAiDebouncePending = ref(false);
-const isAiBusy = computed(() => isCheckingAi.value || isAiDebouncePending.value);
-let debounceTimer: any = null;
-let latestAiCheckSeq = 0;
+let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
-watch(teksKonten, (newVal) => {
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
+function clearAutoCloseTimer() {
+  if (autoCloseTimer) {
+    clearTimeout(autoCloseTimer);
+    autoCloseTimer = null;
   }
+}
+
+watch(teksKonten, () => {
+  // Teks berubah setelah ditolak -> sembunyikan hasil evaluasi lama
   aiPreview.value = null;
-
-  if (!newVal || newVal.trim().length < 4) {
-    latestAiCheckSeq++;
-    isAiDebouncePending.value = false;
-    isCheckingAi.value = false;
-    return;
-  }
-
-  isAiDebouncePending.value = true;
-  debounceTimer = setTimeout(() => {
-    debounceTimer = null;
-    isAiDebouncePending.value = false;
-    checkAiModeration();
-  }, 480);
 });
 
-async function checkAiModeration() {
-  const snapshotText = teksKonten.value;
-  if (!snapshotText.trim()) return;
-  const seq = ++latestAiCheckSeq;
-  isCheckingAi.value = true;
-  try {
-    const res = await apiFetch('/api/posts/preview-moderation', {
-      method: 'POST',
-      body: JSON.stringify({ teks_konten: snapshotText })
-    });
-    if (seq !== latestAiCheckSeq) return;
-    if (res.success && res.data) {
-      const d = res.data;
-      const score = typeof d.aiScore === 'number' ? d.aiScore : (typeof d.ai_score === 'number' ? d.ai_score : 0.05);
-      aiPreview.value = {
-        originalText: d.originalText || snapshotText,
-        sanitizedText: d.sanitizedText || d.sanitized_content || snapshotText,
-        nimMaskedCount: d.nimMaskedCount || 0,
-        phoneMaskedCount: d.phoneMaskedCount || 0,
-        aiScore: score,
-        isSafe: typeof d.isSafe === 'boolean' ? d.isSafe : (score < 0.70),
-        status: d.status || (score >= 0.70 ? 'flagged' : 'approved'),
-        flags: d.flags || [],
-        reason: d.reason || '',
-        engine: d.engine,
-        model: d.model
-      };
-    }
-  } catch (err) {
-    console.error('Gagal evaluasi AI:', err);
-  } finally {
-    if (seq === latestAiCheckSeq) {
-      isCheckingAi.value = false;
-    }
-  }
+function buildAiResultFromPost(res: any, fallbackText: string): AiPreviewData {
+  const post = res?.data?.post || res?.data || res;
+  const meta = post?.extra_meta || {};
+  const mod = res?.moderation || {};
+  const san = res?.sanitization || {};
+  const score =
+    typeof mod.aiScore === 'number'
+      ? mod.aiScore
+      : typeof post?.ai_score === 'number'
+      ? post.ai_score
+      : 0.05;
+  const isSafe =
+    typeof mod.isSafe === 'boolean'
+      ? mod.isSafe
+      : post?.status !== 'flagged' && score < 0.70;
+  return {
+    originalText: fallbackText,
+    sanitizedText: post?.teks_konten || fallbackText,
+    nimMaskedCount: Number(san.nimMaskedCount || 0),
+    phoneMaskedCount: Number(san.phoneMaskedCount || 0),
+    aiScore: score,
+    isSafe,
+    status: isSafe ? 'approved' : 'flagged',
+    flags: Array.isArray(mod.flags)
+      ? mod.flags
+      : Array.isArray(meta.moderation_flags)
+      ? meta.moderation_flags
+      : [],
+    reason: mod.reason || meta.moderation_reason || '',
+    engine: mod.engine || meta.moderation_engine
+  };
 }
 
 // Midtrans Snap QRIS Checkout & Payment State (Sprint 4)
@@ -398,6 +381,7 @@ async function handleCancelAndDeletePost() {
 
 function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   stopStatusPolling();
+  clearAutoCloseTimer();
   const willDelete = typeof shouldDeleteUnpaid === 'boolean' ? shouldDeleteUnpaid : true;
   if (willDelete && activeCheckout.value && activeCheckout.value.status !== 'settlement' && activeCheckout.value.postId) {
     const unpayId = activeCheckout.value.postId;
@@ -406,12 +390,6 @@ function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   isCreateOpen.value = false;
   activeCheckout.value = null;
   pendingCreatedPost.value = null;
-  if (debounceTimer) {
-    clearTimeout(debounceTimer);
-    debounceTimer = null;
-  }
-  isAiDebouncePending.value = false;
-  isCheckingAi.value = false;
   aiPreview.value = null;
   teksKonten.value = '';
   isSuperchatSelected.value = false;
@@ -599,6 +577,7 @@ function handleOpenCreate() {
     router.push('/login');
     return;
   }
+  clearAutoCloseTimer();
   kategori.value = activeTopicObj.value.categoryValue || 'Curhat';
   isCreateOpen.value = true;
   composeResult.value = null;
@@ -647,7 +626,7 @@ async function handleVote(post: FeedPost, direction: 'up' | 'down') {
 }
 
 async function handleSubmitPost() {
-  if (!teksKonten.value.trim() || isSubmitting.value || isAiBusy.value || Boolean(activeCheckout.value)) return;
+  if (!teksKonten.value.trim() || isSubmitting.value || Boolean(activeCheckout.value)) return;
 
   if (!turnstileToken.value) {
     composeResult.value = {
@@ -660,38 +639,32 @@ async function handleSubmitPost() {
 
   isSubmitting.value = true;
   composeResult.value = null;
+  aiPreview.value = null;
 
   try {
-    const matchedPreview =
-      aiPreview.value && aiPreview.value.originalText === teksKonten.value
-        ? {
-            aiScore: aiPreview.value.aiScore,
-            isSafe: aiPreview.value.isSafe,
-            flags: aiPreview.value.flags,
-            reason: aiPreview.value.reason
-          }
-        : undefined;
-
+    // AI dievaluasi 1x saja di server saat tombol Kirim ditekan
+    const submittedText = teksKonten.value;
     const res = await apiFetch('/api/posts/menfess', {
       method: 'POST',
       body: JSON.stringify({
-        teks_konten: teksKonten.value,
+        teks_konten: submittedText,
         media_url: imagePreview.value || undefined,
         category_pill: kategori.value,
-        is_superchat: isSuperchatSelected.value,
-        client_ai_hint: matchedPreview
+        is_superchat: isSuperchatSelected.value
       })
     });
 
     if (res.flagged) {
+      aiPreview.value = buildAiResultFromPost(res, submittedText);
       composeResult.value = {
         success: true,
         flagged: true,
         message: 'Konten Anda memerlukan peninjauan oleh tim moderasi dan telah masuk antrean admin.'
       };
-      setTimeout(() => {
+      clearAutoCloseTimer();
+      autoCloseTimer = setTimeout(() => {
         closeCreateModal(false);
-      }, 2000);
+      }, 3800);
       return;
     }
 
@@ -707,15 +680,23 @@ async function handleSubmitPost() {
         ensurePublishedPostVisible(postObj.extra_meta?.category_pill || kategori.value);
       }
 
+      const hasSanitized =
+        (res.sanitization?.nimMaskedCount || 0) > 0 ||
+        (res.sanitization?.phoneMaskedCount || 0) > 0;
+      if (hasSanitized) {
+        aiPreview.value = buildAiResultFromPost(res, submittedText);
+      }
+
       composeResult.value = {
         success: true,
         flagged: false,
         message: 'Menfess berhasil dikirim dan ditayangkan!'
       };
 
-      setTimeout(() => {
+      clearAutoCloseTimer();
+      autoCloseTimer = setTimeout(() => {
         closeCreateModal(false);
-      }, 1500);
+      }, hasSanitized ? 2000 : 1500);
       return;
     }
 
@@ -1289,7 +1270,7 @@ function handlePostReported(postId: string) {
 
             <!-- Live AI NLP & Privacy Moderation Inspector -->
             <div
-              v-if="aiPreview || isCheckingAi"
+              v-if="aiPreview"
               class="mt-2.5 p-3 rounded-sm border transition-all text-xs"
               :class="aiPreview?.isSafe ? 'bg-emerald-50/50 border-emerald-300' : 'bg-amber-50/70 border-amber-300'"
             >
@@ -1299,7 +1280,6 @@ function handlePostReported(postId: string) {
                   <span class="text-[11px] font-bold text-ink">
                     Inspeksi AI Kontekstual
                   </span>
-                  <Loader2 v-if="isCheckingAi" class="w-3 h-3 animate-spin text-primary ml-1" />
                 </div>
                 <span
                   v-if="aiPreview"
@@ -1467,16 +1447,14 @@ function handlePostReported(postId: string) {
           <div class="flex items-center gap-3 pt-2">
             <button
               @click="handleSubmitPost"
-              :disabled="!teksKonten.trim() || isSubmitting || isAiBusy || !turnstileToken"
+              :disabled="!teksKonten.trim() || isSubmitting || !turnstileToken"
               class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
             >
-              <Loader2 v-if="isSubmitting || isAiBusy || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
+              <Loader2 v-if="isSubmitting || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
               <span>
                 {{
-                  isAiBusy
-                    ? 'Mengevaluasi AI...'
-                    : isSubmitting
-                    ? 'Mengirim Menfess...'
+                  isSubmitting
+                    ? 'Mengevaluasi AI & Mengirim...'
                     : !turnstileToken && teksKonten.trim()
                     ? 'Menunggu Cloudflare...'
                     : isSuperchatSelected
