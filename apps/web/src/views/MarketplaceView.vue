@@ -2,6 +2,7 @@
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
+import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import type { CompressionResult } from '@/utils/imageCompressor';
@@ -79,6 +80,7 @@ const formCondition = ref<'bekas' | 'baru'>('bekas');
 const formLocation = ref('');
 const formWa = ref('');
 const formDesc = ref('');
+const turnstileToken = ref('');
 const isBoostedSelected = ref(false);
 const boostDurationDays = ref<number>(MARKETPLACE_BOOST_MIN_DAYS);
 const formError = ref('');
@@ -332,6 +334,7 @@ function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   formDesc.value = '';
   formLocation.value = '';
   formWa.value = '';
+  turnstileToken.value = '';
   isBoostedSelected.value = false;
   boostDurationDays.value = MARKETPLACE_BOOST_MIN_DAYS;
   removeImage();
@@ -365,7 +368,13 @@ const formDescError = computed(() => {
 });
 
 const isFormValid = computed(() => {
-  return !formTitleError.value && !formPriceError.value && !formDescError.value && !formWaError.value;
+  return (
+    !formTitleError.value &&
+    !formPriceError.value &&
+    !formDescError.value &&
+    !formWaError.value &&
+    Boolean(turnstileToken.value)
+  );
 });
 
 // WebP image compression & 1:1 cropper state
@@ -476,7 +485,12 @@ function handleOpenCreate() {
 
 async function handleCreateProduct() {
   if (!isFormValid.value) {
-    formError.value = formTitleError.value || formPriceError.value || formWaError.value || formDescError.value || 'Mohon lengkapi semua kolom wajib';
+    formError.value =
+      formTitleError.value ||
+      formPriceError.value ||
+      formWaError.value ||
+      formDescError.value ||
+      (!turnstileToken.value ? 'Menunggu verifikasi keamanan Cloudflare...' : 'Mohon lengkapi semua kolom wajib');
     return;
   }
   formError.value = '';
@@ -499,7 +513,8 @@ async function handleCreateProduct() {
         deskripsi: formDesc.value,
         media_url: imagePreview.value || undefined,
         is_boosted: isBoostedSelected.value,
-        boost_days: isBoostedSelected.value ? chosenDays : undefined
+        boost_days: isBoostedSelected.value ? chosenDays : undefined,
+        turnstile_token: turnstileToken.value
       })
     });
 
@@ -1274,16 +1289,23 @@ function formatRupiah(num: number) {
             </div>
           </div>
 
+          <!-- Cloudflare Turnstile Verification Widget -->
+          <TurnstileWidget v-model="turnstileToken" />
+
           <div class="flex items-center gap-3 pt-2">
             <button
               type="submit"
               :disabled="isSubmitting || !isFormValid"
               class="bg-primary hover:bg-primary-hover text-white font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed flex items-center gap-1.5"
             >
-              <Loader2 v-if="isSubmitting" class="w-3.5 h-3.5 animate-spin" />
+              <Loader2 v-if="isSubmitting || !turnstileToken" class="w-3.5 h-3.5 animate-spin" />
               <span>
                 {{
-                  isBoostedSelected
+                  isSubmitting
+                    ? 'Memproses...'
+                    : !turnstileToken
+                    ? 'Menunggu Verifikasi Cloudflare...'
+                    : isBoostedSelected
                     ? `Pasang & Bayar Boost (${formatRupiah(selectedBoostPrice)})`
                     : 'Pasang Sekarang'
                 }}
