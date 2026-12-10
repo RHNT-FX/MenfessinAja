@@ -12,9 +12,7 @@ import {
   Loader2,
   Lock,
   Mail,
-  RefreshCw,
-  ShieldCheck,
-  UserCheck
+  RefreshCw
 } from 'lucide-vue-next';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -27,8 +25,8 @@ type AuthViewMode = 'login' | 'forgot_request' | 'forgot_verify';
 const viewMode = ref<AuthViewMode>('login');
 
 // Login state
-const email = ref('student@menfessinaja.ac.id');
-const password = ref('password123');
+const email = ref('');
+const password = ref('');
 const showPassword = ref(false);
 const rememberMe = ref(true);
 const turnstileToken = ref('');
@@ -318,21 +316,6 @@ async function handleLogin() {
     isSubmitting.value = false;
   }
 }
-
-function setPreset(type: 'member' | 'admin') {
-  if (viewMode.value !== 'login') {
-    backToLogin();
-  }
-  if (type === 'member') {
-    email.value = 'student@menfessinaja.ac.id';
-    password.value = 'password123';
-  } else {
-    email.value = 'admin@menfessinaja.ac.id';
-    password.value = 'password123';
-  }
-  loginError.value = '';
-  loginSuccess.value = '';
-}
 </script>
 
 <template>
@@ -368,41 +351,6 @@ function setPreset(type: 'member' | 'admin') {
           <p class="text-[11px] text-ink-muted">
             Identitas asli tidak tampil di feed publik. Tim moderator hanya meninjau akun jika melanggar pedoman komunitas.
           </p>
-        </div>
-
-        <!-- Demo Account Presets -->
-        <div class="p-4 bg-surface border border-border rounded-sm space-y-2.5 text-xs">
-          <span class="font-bold text-ink-muted text-[11px] uppercase tracking-wider block">
-            Kredensial Demo Cepat:
-          </span>
-          <div class="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              @click="setPreset('member')"
-              class="px-2.5 py-2 border rounded-xs text-left transition-all hover:border-primary active:scale-98 cursor-pointer"
-              :class="viewMode === 'login' && email.includes('student') ? 'bg-primary-soft border-primary text-primary font-bold' : 'bg-canvas border-border text-ink'"
-            >
-              <div class="font-bold text-[11px] flex items-center gap-1">
-                <UserCheck class="w-3 h-3 text-primary" />
-                <span>Akun Member</span>
-              </div>
-              <div class="text-[10px] text-ink-muted truncate">student@...</div>
-            </button>
-
-            <button
-              type="button"
-              @click="setPreset('admin')"
-              class="px-2.5 py-2 border rounded-xs text-left transition-all hover:border-primary active:scale-98 cursor-pointer"
-              :class="viewMode === 'login' && email.includes('admin') ? 'bg-primary-soft border-primary text-primary font-bold' : 'bg-canvas border-border text-ink'"
-            >
-              <div class="font-bold text-[11px] flex items-center gap-1">
-                <ShieldCheck class="w-3 h-3 text-primary" />
-                <span>Akun Admin</span>
-              </div>
-              <div class="text-[10px] text-ink-muted truncate">admin@...</div>
-            </button>
-          </div>
-          <p class="text-[10px] text-ink-muted">Kata sandi: <span class="font-mono font-bold">password123</span></p>
         </div>
       </div>
 
