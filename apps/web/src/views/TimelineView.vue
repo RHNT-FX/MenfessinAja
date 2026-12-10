@@ -235,8 +235,8 @@ async function triggerSnapPay(tokenToUse?: string) {
     if (!(window as any).snap) {
       await new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = 'https://app.midtrans.com/snap/snap.js';
-        script.setAttribute('data-client-key', 'Mid-client-liqJ1AQJ0QVsffcR');
+        script.src = 'https://app.sandbox.midtrans.com/snap/snap.js';
+        script.setAttribute('data-client-key', 'Mid-client-uj3A_c06c_KlIv-g');
         script.onload = resolve;
         script.onerror = reject;
         document.head.appendChild(script);
@@ -245,7 +245,10 @@ async function triggerSnapPay(tokenToUse?: string) {
 
     if ((window as any).snap && token) {
       (window as any).snap.pay(token, {
-        onSuccess: () => {
+        onSuccess: async () => {
+          if (activeCheckout.value?.orderId) {
+            await apiFetch(`/api/transactions/${activeCheckout.value.orderId}/status`).catch(() => {});
+          }
           if (activeCheckout.value) activeCheckout.value.status = 'settlement';
           if (pendingCreatedPost.value) {
             const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;

@@ -73,6 +73,7 @@ export async function createSnapTransaction(
   const { orderId, grossAmount, customerEmail, itemName, itemPrice } = params;
 
   const isDemoKey =
+    ENV.NODE_ENV === 'test' ||
     !ENV.MIDTRANS_SERVER_KEY ||
     ENV.MIDTRANS_SERVER_KEY.includes('demo') ||
     ENV.MIDTRANS_SERVER_KEY === 'SB-Mid-server-demo';
@@ -108,7 +109,7 @@ export async function createSnapTransaction(
         name: itemName.slice(0, 50)
       }
     ],
-    enabled_payments: ['qris', 'gopay', 'other_qris']
+    enabled_payments: ['other_qris', 'qris', 'gopay']
   };
 
   try {

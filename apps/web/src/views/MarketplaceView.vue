@@ -226,8 +226,8 @@ async function triggerBoostSnapPay(tokenToUse?: string) {
     if (!(window as any).snap) {
       await new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = 'https://app.midtrans.com/snap/snap.js';
-        script.setAttribute('data-client-key', 'Mid-client-liqJ1AQJ0QVsffcR');
+        script.src = 'https://app.sandbox.midtrans.com/snap/snap.js';
+        script.setAttribute('data-client-key', 'Mid-client-uj3A_c06c_KlIv-g');
         script.onload = resolve;
         script.onerror = reject;
         document.head.appendChild(script);
@@ -236,7 +236,10 @@ async function triggerBoostSnapPay(tokenToUse?: string) {
 
     if ((window as any).snap && token) {
       (window as any).snap.pay(token, {
-        onSuccess: () => {
+        onSuccess: async () => {
+          if (activeBoostCheckout.value?.orderId) {
+            await apiFetch(`/api/transactions/${activeBoostCheckout.value.orderId}/status`).catch(() => {});
+          }
           const activeDays = activeBoostCheckout.value?.durationDays || boostDurationDays.value;
           if (activeBoostCheckout.value) activeBoostCheckout.value.status = 'settlement';
           if (pendingCreatedProduct.value) {
