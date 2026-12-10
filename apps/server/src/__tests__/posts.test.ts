@@ -85,7 +85,7 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(res.status).toBe(201);
       const json = await res.json();
       expect(json.success).toBe(true);
-      expect(json.data.teks_konten).toContain('1124**59');
+      expect(json.data.teks_konten).toContain('11****59');
       expect(json.data.teks_konten).toContain('0812****90');
       expect(json.data.teks_konten).not.toContain('11241059');
       expect(json.data.teks_konten).not.toContain('081234567890');

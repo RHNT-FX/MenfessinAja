@@ -74,11 +74,22 @@ function maskNimByMode(digits: string, mode: SanitizeMaskMode): string {
     return digits;
   }
 
-  // NIM 8-15 digit (misal 11241059 -> 1124**59, 112411077 -> 1124***77):
-  // Tampilkan 4 digit awal (Prodi + Angkatan) dan 2 digit ekor akhir!
-  const prefix = digits.slice(0, 4);
-  const suffix = digits.slice(-2);
-  const middleStars = '*'.repeat(Math.max(2, digits.length - 6));
+  // Format NIM ITK: tampilkan 2 digit awal (Kode Prodi) dan sensor angkatan + 2 digit setelahnya.
+  // - 8 digit ekor < 100 (misal 11241059) -> 11****59 (sensor 4 digit tengah, tampil 2 digit ekor)
+  // - 8 digit ekor >= 100 (misal 11241105) -> 11***105 (sensor 3 digit tengah, tampil 3 digit ekor >= 100)
+  // - 9 digit ekor >= 100 (misal 112411077) -> 11****077 (sensor 4 digit tengah, tampil 3 digit ekor)
+  const prefix = digits.slice(0, 2);
+  let visibleTailLen = 2;
+
+  if (digits.length === 8) {
+    const last3 = Number(digits.slice(-3));
+    visibleTailLen = last3 >= 100 ? 3 : 2;
+  } else if (digits.length === 9) {
+    visibleTailLen = 3;
+  }
+
+  const suffix = digits.slice(-visibleTailLen);
+  const middleStars = '*'.repeat(Math.max(2, digits.length - 2 - visibleTailLen));
   return `${prefix}${middleStars}${suffix}`;
 }
 

@@ -60,7 +60,7 @@ const faqs = [
   {
     q: 'Apakah benar identitas saya 100% anonim saat mengirim menfess?',
     category: 'Privasi',
-    a: 'Ya, nama dan profil akun Anda tidak akan pernah ditampilkan pada postingan menfess publik. Sistem kami juga dilengkapi filter Regex cerdas (NFR-002) yang otomatis menyamarkan NIM kampus (1124xxxx ➔ 1124****) dan nomor telepon seluler (0812****09) agar data pribadi Anda dan orang lain tidak tersebar.'
+    a: 'Ya, nama dan profil akun Anda tidak akan pernah ditampilkan pada postingan menfess publik. Sistem kami juga dilengkapi filter Regex cerdas (NFR-002) yang otomatis menyamarkan NIM kampus (11241059 ➔ 11****59) dan nomor telepon seluler (0812****09) agar data pribadi Anda dan orang lain tidak tersebar.'
   },
   {
     q: 'Mengapa menfess saya berstatus "Sedang ditinjau oleh admin" (Flagged)?',

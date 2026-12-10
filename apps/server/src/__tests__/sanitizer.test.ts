@@ -3,18 +3,18 @@ import { maskNim, maskPhone, sanitizeContent } from '../utils/sanitizer.js';
 
 describe('Sprint 2: Context-Aware ITK NIM & Phone Sanitizer Tests (NFR-002)', () => {
   describe('Mode Partial (Konteks Positif / Wajar)', () => {
-    it('menyamarkan parsial NIM 8 digit ITK (11241059 -> 1124**59) agar digit awal & akhir tetap terbaca', () => {
+    it('menyamarkan parsial NIM 8 digit ITK ekor < 100 (11241059 -> 11****59) dengan menyensor angkatan & 2 digit setelahnya', () => {
       const input = 'Makasih banyak kak NIM 11241059 udah bantuin tadi!';
       const result = maskNim(input, 'partial');
-      expect(result.text).toBe('Makasih banyak kak NIM 1124**59 udah bantuin tadi!');
+      expect(result.text).toBe('Makasih banyak kak NIM 11****59 udah bantuin tadi!');
       expect(result.count).toBe(1);
     });
 
-    it('menyamarkan parsial NIM 9 digit ITK ekor > 100 (112411077 -> 1124***77)', () => {
-      const input = 'Apresiasi buat 112411077 dan 11241077 yang juara lomba!';
+    it('menyamarkan parsial NIM akhiran >= 100 (11241105 -> 11***105, 11241100 -> 11***100, 112411077 -> 11****077)', () => {
+      const input = 'Apresiasi buat 11241105, 11241100, 112411077 dan 11241077 yang juara lomba!';
       const result = maskNim(input, 'partial');
-      expect(result.text).toBe('Apresiasi buat 1124***77 dan 1124**77 yang juara lomba!');
-      expect(result.count).toBe(2);
+      expect(result.text).toBe('Apresiasi buat 11***105, 11***100, 11****077 dan 11****77 yang juara lomba!');
+      expect(result.count).toBe(4);
     });
 
     it('membiarkan singkatan NIM ITK (misal 1159 / 1077 / 11077) tetap utuh pada konteks pujian positif', () => {

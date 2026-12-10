@@ -113,7 +113,7 @@ export class PostService {
     }
 
     // 2. Sanitasi Kontekstual:
-    // - Jika Positif / Aman ('partial'): singkatan pujian (misal 1159) tetap utuh, NIM lengkap & No HP hanya sensor tengah (1124**59, 0812****90)
+    // - Jika Positif / Aman ('partial'): singkatan pujian (misal 1159) tetap utuh, NIM lengkap & No HP hanya sensor tengah (11****59, 0812****90)
     // - Jika Negatif / Iseng ('full'): seluruh digit NIM (lengkap maupun singkatan 1159/11077) & No HP disensor penuh (********)!
     const sanitization = sanitizeContent(teksKonten, {
       mode: moderation.isSafe ? 'partial' : 'full',
