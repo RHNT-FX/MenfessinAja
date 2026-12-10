@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
-import { compressImageToWebp } from '@/utils/imageCompressor';
+import type { CompressionResult } from '@/utils/imageCompressor';
 import { normalizePostImage } from '@/utils/noImage';
 import {
   calculateMarketplaceBoostDiscount,
@@ -19,6 +20,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Crop,
   Flag,
   Image as ImageIcon,
   ImageOff,
@@ -365,34 +367,46 @@ const isFormValid = computed(() => {
   return !formTitleError.value && !formPriceError.value && !formDescError.value && !formWaError.value;
 });
 
-// WebP image compression state
+// WebP image compression & 1:1 cropper state
 const imagePreview = ref('');
 const imageCompressionInfo = ref<{ originalKb: number; compressedKb: number; reduction: number } | null>(null);
-const isCompressing = ref(false);
+const rawImageFile = ref<File | null>(null);
+const isCropModalOpen = ref(false);
 
-async function handleFileSelect(event: Event) {
+function handleFileSelect(event: Event) {
   const target = event.target as HTMLInputElement;
-  if (!target.files || target.files.length === 0) return;
-  const file = target.files[0];
-  isCompressing.value = true;
-  try {
-    const res = await compressImageToWebp(file, 100);
-    imagePreview.value = res.dataUrl;
-    imageCompressionInfo.value = {
-      originalKb: res.originalSizeKb,
-      compressedKb: res.compressedSizeKb,
-      reduction: res.reductionPercentage
-    };
-  } catch (err: any) {
-    alert(err.message || 'Gagal mengompresi gambar');
-  } finally {
-    isCompressing.value = false;
+  const file = target.files?.[0];
+  target.value = '';
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    alert('Mohon pilih berkas gambar yang valid (JPEG, PNG, atau WebP).');
+    return;
+  }
+  rawImageFile.value = file;
+  isCropModalOpen.value = true;
+}
+
+function handleCropConfirm(res: CompressionResult) {
+  imagePreview.value = res.dataUrl;
+  imageCompressionInfo.value = {
+    originalKb: res.originalSizeKb,
+    compressedKb: res.compressedSizeKb,
+    reduction: res.reductionPercentage
+  };
+  isCropModalOpen.value = false;
+}
+
+function handleOpenRecrop() {
+  if (rawImageFile.value) {
+    isCropModalOpen.value = true;
   }
 }
 
 function removeImage() {
   imagePreview.value = '';
   imageCompressionInfo.value = null;
+  rawImageFile.value = null;
+  isCropModalOpen.value = false;
 }
 
 onMounted(() => {
@@ -692,8 +706,8 @@ function formatRupiah(num: number) {
             ]"
           >
             <div>
-              <!-- Product Image Container -->
-              <div class="w-full h-40 bg-surface-muted rounded-xs overflow-hidden mb-3 relative border border-border/60">
+              <!-- Product Image Container (1:1 Kotak) -->
+              <div class="w-full aspect-square bg-surface-muted rounded-xs overflow-hidden mb-3 relative border border-border/60">
                 <img
                   v-if="prod.image"
                   :src="prod.image"
@@ -775,8 +789,8 @@ function formatRupiah(num: number) {
               </span>
             </div>
 
-            <!-- Big Image Preview -->
-            <div class="w-full h-52 bg-surface-muted rounded-xs overflow-hidden mb-4 border border-border">
+            <!-- Big Image Preview (1:1 Kotak) -->
+            <div class="w-full aspect-square max-w-[380px] mx-auto bg-surface-muted rounded-xs overflow-hidden mb-4 border border-border">
               <img
                 v-if="selectedProduct.image"
                 :src="selectedProduct.image"
@@ -1083,21 +1097,33 @@ function formatRupiah(num: number) {
             </p>
           </div>
 
-          <!-- WebP Image Upload Section (SRS 1.3.3 & NFR-001) -->
+          <!-- WebP Image Upload & 1:1 Crop Section (SRS 1.3.3 & NFR-001) -->
           <div>
-            <label class="block font-semibold text-ink mb-1">Foto Barang (Opsional)</label>
-            <div v-if="imagePreview" class="relative w-full h-40 bg-canvas border border-border rounded-sm overflow-hidden mb-2">
-              <img :src="imagePreview" alt="Preview WebP" class="w-full h-full object-cover" />
-              <button
-                type="button"
-                @click="removeImage"
-                class="absolute top-2 right-2 p-1 bg-black/70 text-white rounded-full hover:bg-black transition-colors"
-                title="Hapus foto"
-              >
-                <X class="w-3.5 h-3.5" />
-              </button>
+            <label class="block font-semibold text-ink mb-1.5">Foto Barang 1:1 (Opsional)</label>
+            <div v-if="imagePreview" class="relative w-full max-w-[260px] mx-auto aspect-square bg-canvas border border-border rounded-sm overflow-hidden mb-2">
+              <img :src="imagePreview" alt="Preview WebP 1:1" class="w-full h-full object-cover" />
+              <div class="absolute top-2 right-2 flex items-center gap-1.5">
+                <button
+                  v-if="rawImageFile"
+                  type="button"
+                  @click="handleOpenRecrop"
+                  class="px-2 py-1 bg-black/75 hover:bg-black text-white text-[10px] font-semibold rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Atur ulang posisi crop 1:1"
+                >
+                  <Crop class="w-3 h-3" />
+                  <span>Crop</span>
+                </button>
+                <button
+                  type="button"
+                  @click="removeImage"
+                  class="p-1 bg-black/75 text-white rounded-full hover:bg-black transition-colors cursor-pointer"
+                  title="Hapus foto"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
               <div v-if="imageCompressionInfo" class="absolute bottom-2 left-2 px-2 py-0.5 bg-emerald-700 text-white text-[10px] font-bold rounded-xs shadow-xs">
-                ✓ WebP • {{ imageCompressionInfo.compressedKb }} KB (Hemat {{ imageCompressionInfo.reduction }}%)
+                ✓ 1:1 WebP • {{ imageCompressionInfo.compressedKb }} KB (Hemat {{ imageCompressionInfo.reduction }}%)
               </div>
             </div>
 
@@ -1110,12 +1136,11 @@ function formatRupiah(num: number) {
                   @change="handleFileSelect"
                 />
                 <div class="flex flex-col items-center gap-1 text-ink-muted">
-                  <Loader2 v-if="isCompressing" class="w-5 h-5 animate-spin text-primary" />
-                  <ImageIcon v-else class="w-5 h-5 text-ink-muted" />
+                  <ImageIcon class="w-5 h-5 text-ink-muted" />
                   <span class="font-semibold text-ink text-xs">
-                    {{ isCompressing ? 'Mengompresi ke WebP...' : 'Pilih Foto dari Perangkat' }}
+                    Pilih Foto dari Perangkat
                   </span>
-                  <span class="text-[10px]">Otomatis dikonversi ke WebP &lt; 100 KB</span>
+                  <span class="text-[10px]">Bisa di-crop 1:1 kotak · otomatis dikonversi ke WebP &lt; 100 KB</span>
                 </div>
               </label>
             </div>
@@ -1251,6 +1276,16 @@ function formatRupiah(num: number) {
       category-label="Listing Marketplace"
       @close="isReportModalOpen = false"
       @reported="handleListingReported"
+    />
+
+    <!-- MODAL CROP FOTO 1:1 -->
+    <ImageCropperModal
+      :open="isCropModalOpen"
+      :file="rawImageFile"
+      :output-size="800"
+      :target-max-kb="100"
+      @close="isCropModalOpen = false"
+      @cropped="handleCropConfirm"
     />
   </div>
 </template>

@@ -225,3 +225,73 @@ export async function convertJpegToWebp(
     options?.maxDimension ?? 1200
   );
 }
+
+/**
+ * Mengompresi hasil kanvas (misalnya dari crop 1:1) menjadi berkas WebP <= targetMaxKb
+ */
+export function compressCanvasToWebp(
+  sourceCanvas: HTMLCanvasElement,
+  originalFilename: string,
+  originalSizeBytes?: number,
+  targetMaxKb: number = 100
+): CompressionResult {
+  const startTime = performance.now();
+  let targetWidth = sourceCanvas.width;
+  let targetHeight = sourceCanvas.height;
+
+  let quality = 0.85;
+  let dataUrl = sourceCanvas.toDataURL('image/webp', quality);
+  let sizeKb = Math.round((dataUrl.length * 3) / 4 / 1024);
+
+  while (sizeKb > targetMaxKb && quality > 0.25) {
+    quality = Math.max(0.25, quality - 0.1);
+    dataUrl = sourceCanvas.toDataURL('image/webp', quality);
+    sizeKb = Math.round((dataUrl.length * 3) / 4 / 1024);
+    if (quality <= 0.25) break;
+  }
+
+  if (sizeKb > targetMaxKb) {
+    const scaleRatio = Math.sqrt(targetMaxKb / sizeKb) * 0.9;
+    const scaledWidth = Math.max(320, Math.round(targetWidth * scaleRatio));
+    const scaledHeight = Math.max(320, Math.round(targetHeight * scaleRatio));
+
+    const scaledCanvas = document.createElement('canvas');
+    scaledCanvas.width = scaledWidth;
+    scaledCanvas.height = scaledHeight;
+
+    const scaledCtx = scaledCanvas.getContext('2d', { alpha: false });
+    if (scaledCtx) {
+      scaledCtx.fillStyle = '#FFFFFF';
+      scaledCtx.fillRect(0, 0, scaledWidth, scaledHeight);
+      scaledCtx.drawImage(sourceCanvas, 0, 0, scaledWidth, scaledHeight);
+      dataUrl = scaledCanvas.toDataURL('image/webp', 0.72);
+      sizeKb = Math.round((dataUrl.length * 3) / 4 / 1024);
+      targetWidth = scaledWidth;
+      targetHeight = scaledHeight;
+    }
+  }
+
+  const blob = dataUrlToBlob(dataUrl);
+  const webpFile = dataUrlToFile(dataUrl, originalFilename);
+  const originalSizeKb =
+    typeof originalSizeBytes === 'number' && originalSizeBytes > 0
+      ? Math.round(originalSizeBytes / 1024)
+      : sizeKb;
+  const reductionPercentage =
+    originalSizeKb > 0
+      ? Math.max(0, Math.round(((originalSizeKb - sizeKb) / originalSizeKb) * 100))
+      : 0;
+
+  return {
+    dataUrl,
+    blob,
+    file: webpFile,
+    originalSizeKb,
+    compressedSizeKb: sizeKb,
+    reductionPercentage,
+    format: 'image/webp',
+    width: targetWidth,
+    height: targetHeight,
+    durationMs: Math.round(performance.now() - startTime),
+  };
+}
