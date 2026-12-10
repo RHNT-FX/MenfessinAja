@@ -188,9 +188,13 @@ async function loadFlaggedQueue() {
     if (res.success && Array.isArray(res.data)) {
       flaggedPosts.value = res.data;
       if (flaggedPosts.value.length > 0) {
-        selectedPost.value = flaggedPosts.value[0];
-        decisionNote.value = (selectedPost.value.extra_meta?.moderation_flags as string[])?.length
-          ? `Terdeteksi indikasi: ${(selectedPost.value.extra_meta?.moderation_flags as string[]).join(', ')}`
+        const preserved = selectedPost.value
+          ? flaggedPosts.value.find((p) => p.id === selectedPost.value?.id)
+          : null;
+        const targetPost = preserved || flaggedPosts.value[0];
+        selectedPost.value = targetPost;
+        decisionNote.value = (targetPost.extra_meta?.moderation_flags as string[])?.length
+          ? `Terdeteksi indikasi: ${(targetPost.extra_meta?.moderation_flags as string[]).join(', ')}`
           : 'Konten mencurigakan';
       } else {
         selectedPost.value = null;
@@ -287,6 +291,12 @@ function selectPost(post: AdminPost) {
   decisionNote.value = (post.extra_meta?.moderation_flags as string[])?.length
     ? `Terdeteksi indikasi: ${(post.extra_meta?.moderation_flags as string[]).join(', ')}`
     : 'Konten perlu ditinjau ulang';
+}
+
+function openPostInQueue(post: AdminPost) {
+  activeCategoryFilter.value = 'semua';
+  selectPost(post);
+  activeSection.value = 'queue';
 }
 
 // =====================================================================
@@ -478,17 +488,47 @@ async function handleModerate(keputusan: 'approve' | 'reject') {
   }
 }
 
-// Filter antrean flagged lokal berdasarkan search
+// Hitung jumlah antrean per kategori untuk tab Antrean Moderasi
+const queueCounts = computed(() => {
+  let menfess = 0;
+  let marketplace = 0;
+  let lost_found = 0;
+  for (const p of flaggedPosts.value) {
+    if (p.kategori === 'marketplace') marketplace++;
+    else if (p.kategori === 'lost_found') lost_found++;
+    else menfess++;
+  }
+  return {
+    all: flaggedPosts.value.length,
+    menfess,
+    marketplace,
+    lost_found,
+  };
+});
+
+// Filter antrean flagged lokal berdasarkan kategori & pencarian
 const filteredFlaggedPosts = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
   return flaggedPosts.value.filter((p) => {
     const matchCategory =
       activeCategoryFilter.value === 'semua' || p.kategori === activeCategoryFilter.value;
     const matchSearch =
-      !searchQuery.value ||
-      p.teks_konten.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
-      p.id.toLowerCase().includes(searchQuery.value.toLowerCase());
+      !q ||
+      p.teks_konten.toLowerCase().includes(q) ||
+      String(p.extra_meta?.judul || '').toLowerCase().includes(q) ||
+      p.id.toLowerCase().includes(q);
     return matchCategory && matchSearch;
   });
+});
+
+watch(filteredFlaggedPosts, (list) => {
+  if (list.length === 0) {
+    selectedPost.value = null;
+    return;
+  }
+  if (!selectedPost.value || !list.some((p) => p.id === selectedPost.value?.id)) {
+    selectPost(list[0]);
+  }
 });
 
 // Statistik & filter riwayat transaksi QRIS
@@ -1019,6 +1059,9 @@ function formatTime(isoStr: string) {
 
             <!-- Card Content Body -->
             <div class="space-y-2">
+              <h4 v-if="post.extra_meta?.judul" class="font-bold text-ink text-sm">
+                {{ post.extra_meta.judul }}
+              </h4>
               <p class="font-serif text-sm text-ink leading-relaxed whitespace-pre-line">
                 {{ post.teks_konten }}
               </p>
@@ -1075,6 +1118,17 @@ function formatTime(isoStr: string) {
               <span class="font-mono text-[10px] text-ink-muted">ID: {{ post.id }}</span>
 
               <div class="flex flex-wrap items-center gap-2">
+                <!-- Quick Jump ke Antrean Moderasi jika status flagged -->
+                <button
+                  v-if="post.status === 'flagged'"
+                  @click="openPostInQueue(post)"
+                  class="px-2.5 py-1.5 bg-primary hover:bg-primary-hover text-white rounded-sm font-semibold text-[11px] flex items-center gap-1.5 transition-colors"
+                  title="Tinjau dan ACC/Tolak kiriman ini di Antrean Moderasi"
+                >
+                  <ShieldAlert class="w-3.5 h-3.5" />
+                  <span>Tinjau / ACC</span>
+                </button>
+
                 <!-- Action 1: Hapus Kiriman -->
                 <button
                   @click="handleDeletePost(post)"
@@ -1145,21 +1199,21 @@ function formatTime(isoStr: string) {
             class="pb-1 transition-colors"
             :class="activeCategoryFilter === 'menfess' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
-            Menfess
+            Menfess ({{ queueCounts.menfess }})
           </button>
           <button
             @click="activeCategoryFilter = 'marketplace'"
             class="pb-1 transition-colors"
             :class="activeCategoryFilter === 'marketplace' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
-            Marketplace
+            Marketplace ({{ queueCounts.marketplace }})
           </button>
           <button
             @click="activeCategoryFilter = 'lost_found'"
             class="pb-1 transition-colors"
             :class="activeCategoryFilter === 'lost_found' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
-            Lost & Found
+            Lost & Found ({{ queueCounts.lost_found }})
           </button>
         </div>
 
@@ -1184,7 +1238,7 @@ function formatTime(isoStr: string) {
           <!-- Left: Flagged Queue Table -->
           <div class="xl:col-span-7 space-y-4">
             <div class="flex items-center justify-between text-[11px] text-ink-muted font-medium">
-              <span>Menunggu · Terlama dahulu ↓</span>
+              <span>Menunggu · Terbaru dahulu ↓</span>
               <span>Evaluasi Moderasi AI NLP</span>
             </div>
 
@@ -1209,7 +1263,13 @@ function formatTime(isoStr: string) {
                     <div class="text-[10px] text-ink-muted leading-tight mb-0.5">
                       {{ item.id.slice(0, 8) }} / {{ item.kategori }}
                     </div>
-                    <div class="font-bold text-ink text-xs line-clamp-1">
+                    <div v-if="item.extra_meta?.judul" class="font-bold text-ink text-xs line-clamp-1">
+                      {{ item.extra_meta.judul }}
+                    </div>
+                    <div
+                      class="text-xs line-clamp-1"
+                      :class="item.extra_meta?.judul ? 'text-ink-muted text-[11px]' : 'font-bold text-ink'"
+                    >
                       “{{ item.teks_konten }}”
                     </div>
                   </div>
@@ -1251,12 +1311,51 @@ function formatTime(isoStr: string) {
             <!-- Redacted / Flagged Text Box -->
             <div class="p-3.5 bg-badge-lostBg/60 border border-badge-lostText/20 rounded-xs space-y-1.5">
               <div class="text-[10px] font-bold text-badge-lostText tracking-wider uppercase flex items-center justify-between">
-                <span>ISI TEKS KONTEN</span>
+                <span>{{ selectedPost.extra_meta?.judul ? 'JUDUL & DESKRIPSI KIRIMAN' : 'ISI TEKS KONTEN' }}</span>
                 <span>TERDETEKSI AI</span>
+              </div>
+              <div v-if="selectedPost.extra_meta?.judul" class="font-bold text-sm text-ink">
+                {{ selectedPost.extra_meta.judul }}
               </div>
               <p class="font-serif text-xs text-ink leading-relaxed whitespace-pre-line">
                 {{ selectedPost.teks_konten }}
               </p>
+
+              <!-- Detail Metadata Marketplace / Lost & Found -->
+              <div
+                v-if="selectedPost.extra_meta && (selectedPost.extra_meta.harga || selectedPost.extra_meta.lokasi || selectedPost.extra_meta.whatsapp)"
+                class="pt-2 mt-2 border-t border-badge-lostText/20 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-ink"
+              >
+                <span v-if="selectedPost.extra_meta.harga">
+                  Harga: <strong class="text-emerald-700">Rp{{ Number(selectedPost.extra_meta.harga).toLocaleString('id-ID') }}</strong>
+                </span>
+                <span v-if="selectedPost.extra_meta.lokasi">
+                  Lokasi: <strong>{{ selectedPost.extra_meta.lokasi }}</strong>
+                </span>
+                <span v-if="selectedPost.extra_meta.whatsapp">
+                  WA: <code class="font-mono">{{ selectedPost.extra_meta.whatsapp }}</code>
+                </span>
+                <span v-if="selectedPost.extra_meta.tipe_laporan" class="capitalize">
+                  Laporan: <strong>{{ selectedPost.extra_meta.tipe_laporan }}</strong>
+                </span>
+              </div>
+
+              <!-- Preview Foto Jika Ada -->
+              <div v-if="selectedPost.media_url" class="pt-2 space-y-1">
+                <img
+                  :src="selectedPost.media_url"
+                  alt="Lampiran media kiriman"
+                  class="w-full max-h-48 object-cover rounded-xs border border-border bg-surface"
+                />
+                <a
+                  :href="selectedPost.media_url"
+                  target="_blank"
+                  class="inline-flex items-center gap-1 text-[10px] text-primary hover:underline font-medium"
+                >
+                  <ExternalLink class="w-3 h-3" />
+                  <span>Buka gambar ukuran penuh</span>
+                </a>
+              </div>
             </div>
 
             <!-- Detection Points -->
@@ -1559,14 +1658,26 @@ function formatTime(isoStr: string) {
                 <div class="font-semibold text-ink text-xs flex items-center gap-2">
                   <span
                     class="px-1.5 py-0.2 rounded-xs text-[10px] font-bold uppercase"
-                    :class="log.keputusan === 'approve' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'"
+                    :class="
+                      log.keputusan === 'approve'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : log.keputusan === 'flagged_ai'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-red-100 text-red-800'
+                    "
                   >
-                    {{ log.keputusan === 'approve' ? 'Disetujui' : 'Ditolak / Sanksi' }}
+                    {{
+                      log.keputusan === 'approve'
+                        ? 'Disetujui'
+                        : log.keputusan === 'flagged_ai'
+                        ? 'Ditahan AI'
+                        : 'Ditolak / Sanksi'
+                    }}
                   </span>
-                  <span>{{ log.post_snippet ? `“${log.post_snippet}...”` : log.post_id }}</span>
+                  <span>{{ log.post_snippet ? `“${log.post_snippet}...”` : log.post_id || '-' }}</span>
                 </div>
                 <div class="text-[10px] text-ink-muted mt-0.5">
-                  Admin: <strong>{{ log.admin_email }}</strong> · Catatan: {{ log.alasan }}
+                  {{ log.keputusan === 'flagged_ai' ? 'Sistem:' : 'Admin:' }} <strong>{{ log.admin_email }}</strong> · Catatan: {{ log.alasan }}
                 </div>
               </div>
             </div>

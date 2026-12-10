@@ -14,6 +14,7 @@ import {
   type PostUserReport,
   type ReportReasonCategory,
 } from '@menfessin-aja/shared';
+import { ModerationRepository, SYSTEM_AI_ADMIN_ID } from '../repositories/moderation.repository.js';
 import { PostRepository, type PostWithMeta } from '../repositories/post.repository.js';
 import { sanitizeContent } from '../utils/sanitizer.js';
 import { AiModerationService, type ModerationResult } from './ai-moderation.service.js';
@@ -45,6 +46,35 @@ export interface CreateMenfessOutput {
 }
 
 export class PostService {
+  /**
+   * Mencatat log audit permanen ketika AI Moderator otomatis menahan konten (flagged)
+   */
+  private static async recordAiFlagAuditLog(
+    post: Post,
+    moderation: ModerationResult
+  ): Promise<void> {
+    try {
+      const judul =
+        typeof post.extra_meta?.judul === 'string' && post.extra_meta.judul.trim()
+          ? `${post.extra_meta.judul.trim()} — `
+          : '';
+      const postSnippet = `[${post.kategori}] ${judul}${post.teks_konten}`.slice(0, 90);
+
+      await ModerationRepository.createLog({
+        adminId: SYSTEM_AI_ADMIN_ID,
+        adminEmail: 'AI Moderator (Otomatis)',
+        postId: post.id,
+        keputusan: 'flagged_ai',
+        alasan: `[AI AUTO-FLAG · ${post.kategori}] Skor ${Math.round(moderation.aiScore * 100)}%: ${
+          moderation.reason || moderation.flags.join(', ') || 'Konten memerlukan peninjauan admin'
+        }`,
+        postSnippet,
+      });
+    } catch (err) {
+      console.warn('[PostService] Gagal mencatat audit log AI flag:', err);
+    }
+  }
+
   /**
    * Membuat postingan menfess baru melalui pipeline Sanitasi Regex dan Moderasi AI
    */
@@ -119,6 +149,10 @@ export class PostService {
         moderation_engine: moderation.engine,
       },
     });
+
+    if (post.status === 'flagged') {
+      await this.recordAiFlagAuditLog(post, moderation);
+    }
 
     return {
       post,
@@ -203,14 +237,21 @@ export class PostService {
       isBoosted = false,
       boostDays,
     } = input;
-    const sanitizedDesc = sanitizeContent(deskripsi).sanitizedText;
-    const sanitizedTitle = sanitizeContent(judul).sanitizedText;
     const durationDays = clampBoostDays(boostDays, 1);
 
-    // Evaluasi judul & deskripsi barang melalui AI Moderator agar iklan rancu/terlarang tertahan
+    // Evaluasi judul & deskripsi asli melalui AI Moderator terlebih dahulu
     const moderation = await AiModerationService.evaluateText(
-      `${sanitizedTitle}\n${sanitizedDesc}`
+      `${judul}\n${deskripsi}`
     );
+    const maskMode = moderation.isSafe ? 'partial' : 'full';
+    const sanitizedTitle = sanitizeContent(judul, {
+      mode: maskMode,
+      extraNims: moderation.detectedNims,
+    }).sanitizedText;
+    const sanitizedDesc = sanitizeContent(deskripsi, {
+      mode: maskMode,
+      extraNims: moderation.detectedNims,
+    }).sanitizedText;
 
     const initialStatus: PostStatus = !moderation.isSafe
       ? 'flagged'
@@ -218,7 +259,7 @@ export class PostService {
       ? 'pending_payment'
       : 'approved';
 
-    return PostRepository.create({
+    const post = await PostRepository.create({
       user_id: userId,
       kategori: 'marketplace',
       teks_konten: sanitizedDesc,
@@ -246,6 +287,12 @@ export class PostService {
           : {}),
       }
     });
+
+    if (post.status === 'flagged') {
+      await this.recordAiFlagAuditLog(post, moderation);
+    }
+
+    return post;
   }
 
   /**
@@ -287,13 +334,20 @@ export class PostService {
     mediaUrl?: string;
   }): Promise<Post> {
     const { userId, judul, deskripsi, tipeLaporan, lokasi, whatsapp, mediaUrl } = input;
-    const sanitizedDesc = sanitizeContent(deskripsi).sanitizedText;
-    const sanitizedTitle = sanitizeContent(judul).sanitizedText;
     const moderation = await AiModerationService.evaluateText(
-      `${sanitizedTitle}\n${sanitizedDesc}`
+      `${judul}\n${deskripsi}`
     );
+    const maskMode = moderation.isSafe ? 'partial' : 'full';
+    const sanitizedTitle = sanitizeContent(judul, {
+      mode: maskMode,
+      extraNims: moderation.detectedNims,
+    }).sanitizedText;
+    const sanitizedDesc = sanitizeContent(deskripsi, {
+      mode: maskMode,
+      extraNims: moderation.detectedNims,
+    }).sanitizedText;
 
-    return PostRepository.create({
+    const post = await PostRepository.create({
       user_id: userId,
       kategori: 'lost_found',
       teks_konten: sanitizedDesc,
@@ -313,6 +367,12 @@ export class PostService {
         moderation_engine: moderation.engine,
       }
     });
+
+    if (post.status === 'flagged') {
+      await this.recordAiFlagAuditLog(post, moderation);
+    }
+
+    return post;
   }
 
   /**

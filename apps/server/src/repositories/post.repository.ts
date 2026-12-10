@@ -14,6 +14,7 @@ import {
 } from '@menfessin-aja/shared';
 import crypto from 'node:crypto';
 import { isSupabaseConfigured, supabase } from '../config/supabase.js';
+import { resolveMediaUrlForStorage } from '../utils/storage.js';
 
 // In-Memory store untuk development/testing jika Supabase belum aktif
 const mockPosts: Map<string, Post> = new Map();
@@ -68,8 +69,14 @@ export class PostRepository {
    * Membuat postingan baru
    */
   static async create(postData: Omit<Post, 'id' | 'created_at'>): Promise<Post> {
+    const persistedMediaUrl = await resolveMediaUrlForStorage(
+      postData.media_url,
+      postData.kategori
+    );
+
     const newPost: Post = {
       ...postData,
+      media_url: persistedMediaUrl,
       id: crypto.randomUUID(),
       created_at: new Date().toISOString(),
     };
@@ -95,7 +102,9 @@ export class PostRepository {
 
       if (error) {
         console.error('[PostRepository] Error creating post in Supabase:', error);
-      } else if (data) {
+        throw new Error(`Gagal menyimpan kiriman ke database: ${error.message}`);
+      }
+      if (data) {
         return data as Post;
       }
     }
@@ -327,9 +336,15 @@ export class PostRepository {
     const post = await this.findById(id);
     if (!post) return null;
 
+    const resolvedMediaUrl =
+      updates.media_url !== undefined
+        ? await resolveMediaUrlForStorage(updates.media_url, post.kategori)
+        : undefined;
+
     const updatedPost: Post = {
       ...post,
       ...updates,
+      ...(resolvedMediaUrl !== undefined ? { media_url: resolvedMediaUrl } : {}),
       extra_meta: {
         ...(post.extra_meta || {}),
         ...(updates.extra_meta || {})
@@ -341,12 +356,16 @@ export class PostRepository {
     if (isSupabaseConfigured) {
       const dbUpdates: Partial<Post> = {
         ...updates,
+        ...(resolvedMediaUrl !== undefined ? { media_url: resolvedMediaUrl } : {}),
         ...(updates.extra_meta ? { extra_meta: updatedPost.extra_meta } : {})
       };
-      await supabase
+      const { error } = await supabase
         .from('posts')
         .update(dbUpdates)
         .eq('id', id);
+      if (error) {
+        console.error('[PostRepository] Error updating post in Supabase:', error);
+      }
     }
 
     return updatedPost;

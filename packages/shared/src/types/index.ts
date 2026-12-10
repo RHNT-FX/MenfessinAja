@@ -98,8 +98,8 @@ export interface Transaction {
 export interface ModerationLog {
   id: string;
   admin_id: string;
-  post_id: string;
-  keputusan: 'approve' | 'reject';
+  post_id: string | null;
+  keputusan: 'approve' | 'reject' | 'flagged_ai';
   alasan?: string;
   created_at: string;
 }

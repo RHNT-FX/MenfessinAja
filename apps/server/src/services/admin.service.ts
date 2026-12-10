@@ -20,18 +20,30 @@ export class AdminService {
    * Mengambil antrean postingan berstatus flagged ATAU yang memiliki laporan pengguna aktif
    */
   static async getFlaggedQueue(): Promise<Post[]> {
-    const { posts } = await PostRepository.findAll({
-      status: 'all',
-      limit: 100,
-    });
-    return posts.filter((p) => {
-      if (p.status === 'flagged') return true;
-      if (p.status === 'rejected') return false;
+    const [flaggedResult, approvedResult] = await Promise.all([
+      PostRepository.findAll({ status: 'flagged', limit: 100 }),
+      PostRepository.findAll({ status: 'approved', limit: 100 }),
+    ]);
+
+    const queueMap = new Map<string, PostWithMeta>();
+
+    for (const p of flaggedResult.posts) {
+      queueMap.set(p.id, p);
+    }
+
+    for (const p of approvedResult.posts) {
       const meta = p.extra_meta || {};
-      if (meta.pending_report_review === true) return true;
-      if (meta.pending_report_review === false) return false;
-      return Number(meta.reports_count || 0) > 0;
-    });
+      const hasPendingReport =
+        meta.pending_report_review === true ||
+        (meta.pending_report_review !== false && Number(meta.reports_count || 0) > 0);
+      if (hasPendingReport && !queueMap.has(p.id)) {
+        queueMap.set(p.id, p);
+      }
+    }
+
+    return Array.from(queueMap.values()).sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
   }
 
   /**
@@ -63,7 +75,7 @@ export class AdminService {
     await ModerationRepository.createLog({
       adminId,
       adminEmail,
-      postId: '00000000-0000-0000-0000-000000000000',
+      postId: null,
       keputusan: 'reject',
       alasan: `[POST DELETED] Postingan kategori [${post.kategori}] dihapus oleh admin. Alasan: ${alasan || 'Pelanggaran ketentuan komunitas'}`,
       postSnippet: post.teks_konten.slice(0, 80),
@@ -97,7 +109,7 @@ export class AdminService {
     await ModerationRepository.createLog({
       adminId,
       adminEmail,
-      postId: '00000000-0000-0000-0000-000000000000',
+      postId: null,
       keputusan: 'reject',
       alasan: `[USER FLAGGED] Akun ${user.email} ditandai (suspended). Alasan: ${alasan || 'Peringatan moderasi / konten mencurigakan'}`,
       postSnippet: `Flag akun pengguna: ${user.email}`,
@@ -126,7 +138,7 @@ export class AdminService {
     await ModerationRepository.createLog({
       adminId,
       adminEmail,
-      postId: '00000000-0000-0000-0000-000000000000',
+      postId: null,
       keputusan: 'approve',
       alasan: `[USER UNBANNED] Status akun ${user.email} dipulihkan menjadi aktif kembali.`,
       postSnippet: `Pemulihan akun pengguna: ${user.email}`,
@@ -185,6 +197,11 @@ export class AdminService {
       throw new Error('Gagal memperbarui status postingan');
     }
 
+    const judulPrefix =
+      typeof post.extra_meta?.judul === 'string' && post.extra_meta.judul.trim()
+        ? `${post.extra_meta.judul.trim()} — `
+        : '';
+
     // Tulis ke audit log permanen (SRS 2.5)
     const log = await ModerationRepository.createLog({
       adminId,
@@ -192,7 +209,7 @@ export class AdminService {
       postId,
       keputusan,
       alasan,
-      postSnippet: post.teks_konten.slice(0, 80),
+      postSnippet: `[${post.kategori}] ${judulPrefix}${post.teks_konten}`.slice(0, 90),
     });
 
     return { post: updatedPost, log };
@@ -226,7 +243,7 @@ export class AdminService {
     await ModerationRepository.createLog({
       adminId,
       adminEmail,
-      postId: '00000000-0000-0000-0000-000000000000',
+      postId: null,
       keputusan: 'reject',
       alasan: `[USER BAN] Akun ${user.email} diblokir. Alasan: ${alasan}`,
       postSnippet: `Pemblokiran akun pengguna: ${user.email}`,

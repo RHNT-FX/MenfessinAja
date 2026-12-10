@@ -277,4 +277,69 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(afterJson.data.items[0].user_id).toBe(otherUserReg.user.id);
     });
   });
+
+  describe('POST /api/posts/marketplace (Moderasi AI, Antrean Admin & Log Audit)', () => {
+    it('menahan listing marketplace negatif/rancu ke Antrean Moderasi & Log Audit AI lalu bisa di-ACC Admin', async () => {
+      const sampleWebpDataUrl = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+
+      const createRes = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Jual buku bekas bajingan',
+          deskripsi: 'Kondisi bagus tapi jangan beli kalau bangsat',
+          harga: 25000,
+          kondisi: 'bekas',
+          kategori_barang: 'Buku',
+          whatsapp: '081234567890',
+          lokasi: 'Perpustakaan ITK',
+          media_url: sampleWebpDataUrl,
+        }),
+      });
+
+      expect(createRes.status).toBe(202);
+      const createJson = await createRes.json();
+      expect(createJson.success).toBe(true);
+      expect(createJson.flagged).toBe(true);
+      expect(createJson.data.kategori).toBe('marketplace');
+      expect(createJson.data.status).toBe('flagged');
+
+      const flaggedPostId = createJson.data.id;
+
+      // 1. Wajib muncul di Antrean Moderasi Admin dengan kategori marketplace
+      const queue = await AdminService.getFlaggedQueue();
+      const queuedItem = queue.find((p) => p.id === flaggedPostId);
+      expect(queuedItem).toBeDefined();
+      expect(queuedItem?.kategori).toBe('marketplace');
+
+      // 2. Wajib tercatat otomatis di Log Audit (flagged_ai)
+      const logsBefore = await AdminService.getAuditLogs();
+      const aiLog = logsBefore.find(
+        (l) => l.post_id === flaggedPostId && l.keputusan === 'flagged_ai'
+      );
+      expect(aiLog).toBeDefined();
+      expect(aiLog?.admin_email).toBe('AI Moderator (Otomatis)');
+
+      // 3. Admin melakukan ACC (approve) sehingga keluar dari antrean & tayang di Marketplace
+      const modResult = await AdminService.moderatePost({
+        adminId: '00000000-0000-0000-0000-000000000001',
+        adminEmail: 'admin@menfessinaja.ac.id',
+        postId: flaggedPostId,
+        keputusan: 'approve',
+        alasan: 'Lolos tinjauan admin marketplace',
+      });
+      expect(modResult.post.status).toBe('approved');
+
+      const queueAfter = await AdminService.getFlaggedQueue();
+      expect(queueAfter.find((p) => p.id === flaggedPostId)).toBeUndefined();
+
+      const mktFeedRes = await app.request('/api/posts?kategori=marketplace');
+      expect(mktFeedRes.status).toBe(200);
+      const mktFeedJson = await mktFeedRes.json();
+      expect(mktFeedJson.data.items.find((p: any) => p.id === flaggedPostId)).toBeDefined();
+    });
+  });
 });
