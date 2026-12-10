@@ -96,6 +96,16 @@ function buildActivatedSuperchatPost(post: FeedPost, boostExpiresAt?: string | n
 const isCreateOpen = ref(false);
 const kategori = ref('Curhat');
 const teksKonten = ref('');
+const MIN_MENFESS_CHARS = 5;
+const MAX_MENFESS_CHARS = 1000;
+const trimmedTextLength = computed(() => teksKonten.value.trim().length);
+const isTextTooShort = computed(
+  () => trimmedTextLength.value > 0 && trimmedTextLength.value < MIN_MENFESS_CHARS
+);
+const isTextTooLong = computed(() => teksKonten.value.length > MAX_MENFESS_CHARS);
+const isTextValid = computed(
+  () => trimmedTextLength.value >= MIN_MENFESS_CHARS && !isTextTooLong.value
+);
 const isSuperchatSelected = ref(false);
 const isSubmitting = ref(false);
 const composeResult = ref<{ success: boolean; flagged?: boolean; message: string } | null>(null);
@@ -128,8 +138,11 @@ function clearAutoCloseTimer() {
 }
 
 watch(teksKonten, () => {
-  // Teks berubah setelah ditolak -> sembunyikan hasil evaluasi lama
+  // Teks berubah setelah ditolak/error -> sembunyikan hasil evaluasi & peringatan lama
   aiPreview.value = null;
+  if (composeResult.value?.flagged || composeResult.value?.success === false) {
+    composeResult.value = null;
+  }
 });
 
 function buildAiResultFromPost(res: any, fallbackText: string): AiPreviewData {
@@ -629,7 +642,7 @@ async function handleVote(post: FeedPost, direction: 'up' | 'down') {
 }
 
 async function handleSubmitPost() {
-  if (!teksKonten.value.trim() || isSubmitting.value || Boolean(activeCheckout.value)) return;
+  if (!isTextValid.value || isSubmitting.value || Boolean(activeCheckout.value)) return;
 
   if (!turnstileToken.value) {
     composeResult.value = {
@@ -658,16 +671,13 @@ async function handleSubmitPost() {
     });
 
     if (res.flagged) {
+      clearAutoCloseTimer();
       aiPreview.value = buildAiResultFromPost(res, submittedText);
       composeResult.value = {
         success: true,
         flagged: true,
-        message: 'Konten Anda memerlukan peninjauan oleh tim moderasi dan telah masuk antrean admin.'
+        message: 'Konten Anda terdeteksi melanggar pedoman dan masuk antrean tinjauan admin. Anda dapat memperbaiki kalimat di atas lalu kirim ulang, atau tutup jendela ini.'
       };
-      clearAutoCloseTimer();
-      autoCloseTimer = setTimeout(() => {
-        closeCreateModal(false);
-      }, 3800);
       return;
     }
 
@@ -1102,19 +1112,19 @@ function handlePostReported(postId: string) {
     <!-- COMPOSE MODAL -->
     <div
       v-if="isCreateOpen"
-      class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
     >
-      <div class="bg-canvas border border-border w-full max-w-lg p-6 sm:p-8 rounded-sm shadow-2xl relative my-8">
-        <!-- Close Button -->
-        <button
-          @click="closeCreateModal(true)"
-          class="absolute top-5 right-5 text-ink-muted hover:text-ink p-1 transition-colors cursor-pointer"
-          title="Tutup & Batalkan"
-        >
-          <X class="w-5 h-5" />
-        </button>
+      <div class="bg-canvas border border-border w-full max-w-lg rounded-sm shadow-2xl relative flex flex-col max-h-[90vh] overflow-hidden">
+        <!-- Fixed Header -->
+        <div class="px-5 pt-5 pb-3 sm:px-7 sm:pt-6 border-b border-border/60 shrink-0 relative pr-12">
+          <button
+            @click="closeCreateModal(true)"
+            class="absolute top-4 right-4 sm:top-5 sm:right-5 text-ink-muted hover:text-ink p-1 transition-colors cursor-pointer"
+            title="Tutup & Batalkan"
+          >
+            <X class="w-5 h-5" />
+          </button>
 
-        <div class="mb-4">
           <div class="text-[10px] font-bold text-ink-muted tracking-wider uppercase">
             CERITA BARU / ANGGOTA
           </div>
@@ -1123,6 +1133,8 @@ function handlePostReported(postId: string) {
           </h2>
         </div>
 
+        <!-- Scrollable Modal Body -->
+        <div class="p-5 sm:px-7 sm:py-5 overflow-y-auto flex-1">
         <!-- TAMPILAN PEMBAYARAN SUPERCHAT JIKA SEDANG CHECKOUT -->
         <div v-if="activeCheckout" class="space-y-4 text-xs">
           <div class="p-3.5 bg-primary-soft border border-primary/30 rounded-sm">
@@ -1259,16 +1271,34 @@ function handlePostReported(postId: string) {
           <div>
             <div class="flex items-center justify-between text-xs mb-1">
               <label class="font-semibold text-ink">Ceritamu *</label>
-              <span class="text-ink-muted text-[11px]">{{ teksKonten.length }} / 1.000 karakter</span>
+              <span
+                class="text-[11px]"
+                :class="
+                  isTextTooShort || isTextTooLong
+                    ? 'text-red-600 font-semibold'
+                    : isTextValid
+                    ? 'text-emerald-700 font-semibold'
+                    : 'text-ink-muted'
+                "
+              >
+                {{ teksKonten.length }} / 1.000 karakter
+              </span>
             </div>
             <textarea
               v-model="teksKonten"
               rows="5"
-              placeholder="Tulis ceritamu di sini..."
-              class="w-full p-3 bg-surface border border-border text-xs font-serif rounded-sm focus:outline-none focus:border-ink leading-relaxed"
+              placeholder="Tulis ceritamu di sini (minimal 5 karakter)..."
+              class="w-full p-3 bg-surface border text-xs font-serif rounded-sm focus:outline-none leading-relaxed transition-colors"
+              :class="isTextTooShort || isTextTooLong ? 'border-red-400 focus:border-red-500' : 'border-border focus:border-ink'"
             ></textarea>
-            <p class="text-[10px] text-ink-muted mt-1">
-              Wajib diisi. Format NIM dan nomor telepon seluler akan otomatis disamarkan demi privasi.
+            <p v-if="isTextTooShort" class="text-[11px] text-red-600 font-medium mt-1">
+              Menfess minimal 5 karakter (kurang {{ MIN_MENFESS_CHARS - trimmedTextLength }} karakter lagi).
+            </p>
+            <p v-else-if="isTextTooLong" class="text-[11px] text-red-600 font-medium mt-1">
+              Maksimal 1.000 karakter.
+            </p>
+            <p v-else class="text-[10px] text-ink-muted mt-1">
+              Wajib diisi (minimal 5 karakter). Format NIM dan nomor telepon seluler akan otomatis disesuaikan demi privasi.
             </p>
 
             <!-- Live AI NLP & Privacy Moderation Inspector -->
@@ -1450,15 +1480,15 @@ function handlePostReported(postId: string) {
           <div class="flex items-center gap-3 pt-2">
             <button
               @click="handleSubmitPost"
-              :disabled="!teksKonten.trim() || isSubmitting || !turnstileToken"
+              :disabled="!isTextValid || isSubmitting || !turnstileToken"
               class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
             >
-              <Loader2 v-if="isSubmitting || (!turnstileToken && teksKonten.trim())" class="w-3.5 h-3.5 animate-spin" />
+              <Loader2 v-if="isSubmitting || (!turnstileToken && isTextValid)" class="w-3.5 h-3.5 animate-spin" />
               <span>
                 {{
                   isSubmitting
                     ? 'Mengevaluasi AI & Mengirim...'
-                    : !turnstileToken && teksKonten.trim()
+                    : !turnstileToken && isTextValid
                     ? 'Menunggu Cloudflare...'
                     : isSuperchatSelected
                     ? 'Kirim & Bayar Superchat (Rp5.000)'
@@ -1470,9 +1500,10 @@ function handlePostReported(postId: string) {
               @click="closeCreateModal(true)"
               class="bg-surface border border-border text-ink hover:bg-surface-muted text-xs font-semibold px-4 py-2.5 rounded-sm transition-colors cursor-pointer"
             >
-              Batal
+              {{ composeResult?.flagged ? 'Tutup' : 'Batal' }}
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>
