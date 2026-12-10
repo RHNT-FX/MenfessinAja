@@ -248,13 +248,21 @@ export class PostController {
         return c.json({ success: false, error: 'Nama barang, lokasi, dan deskripsi wajib diisi' }, 400);
       }
 
+      const cleanWa = String(body.whatsapp || '').replace(/\D/g, '');
+      if (!cleanWa || (!/^08\d{8,11}$/.test(cleanWa) && !/^628\d{8,11}$/.test(cleanWa))) {
+        return c.json(
+          { success: false, error: 'Nomor WhatsApp aktif wajib diisi (diawali 08/628, 10-13 digit)' },
+          400
+        );
+      }
+
       const post = await PostService.createLostFound({
         userId: user.id,
         judul: String(body.judul),
         deskripsi: String(body.deskripsi),
         tipeLaporan: body.tipe_laporan === 'hilang' ? 'hilang' : 'ditemukan',
         lokasi: String(body.lokasi),
-        whatsapp: body.whatsapp,
+        whatsapp: cleanWa,
         mediaUrl: body.media_url
       });
 

@@ -19,12 +19,15 @@ import { useRouter } from 'vue-router';
 
 interface LostFoundItem {
   id: string;
+  user_id: string;
   tipe: 'Ditemukan' | 'Hilang' | 'Selesai';
+  tipeRaw: 'Ditemukan' | 'Hilang';
   title: string;
   location: string;
   time: string;
   description: string;
   image: string;
+  contactWa: string;
   actionText: string;
   isResolved: boolean;
 }
@@ -66,7 +69,7 @@ const formCiriError = computed(() => {
 });
 
 const formWaError = computed(() => {
-  if (!formWa.value) return ''; // Opsional di lost & found
+  if (!formWa.value.trim()) return 'Nomor WhatsApp wajib diisi';
   if (!/^08\d{8,11}$/.test(formWa.value) && !/^628\d{8,11}$/.test(formWa.value)) {
     return 'Nomor WA harus angka diawali 08/628 (10-13 digit)';
   }
@@ -125,22 +128,26 @@ async function loadReports() {
     if (res.success && res.data?.items) {
       reports.value = res.data.items.map((item: any) => {
         const isResolved = item.status === 'resolved' || item.extra_meta?.is_resolved;
-        const tipeRaw = item.extra_meta?.tipe_laporan === 'hilang' ? 'Hilang' : 'Ditemukan';
+        const tipeRaw: 'Ditemukan' | 'Hilang' =
+          item.extra_meta?.tipe_laporan === 'hilang' ? 'Hilang' : 'Ditemukan';
         const tipe = isResolved ? 'Selesai' : tipeRaw;
 
         return {
           id: item.id,
+          user_id: item.user_id || '',
           tipe,
+          tipeRaw,
           title: item.extra_meta?.judul || 'Laporan Barang',
           location: item.extra_meta?.lokasi || 'Kampus',
           time: new Date(item.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
           description: item.teks_konten,
           image: normalizePostImage(item.media_url),
+          contactWa: String(item.extra_meta?.whatsapp || ''),
           actionText: isResolved
             ? '✓ Sudah diselesaikan'
             : tipeRaw === 'Ditemukan'
-            ? 'Ini mungkin punya saya ↗'
-            : 'Saya menemukan barang ini ↗',
+            ? 'Saya kehilangan ini ↗'
+            : 'Saya menemukan ini ↗',
           isResolved
         };
       });
@@ -205,15 +212,21 @@ async function handleSubmitReport() {
     }
 
     if (res.success && res.data) {
+      const tipeRaw: 'Ditemukan' | 'Hilang' =
+        reportType.value === 'ditemukan' ? 'Ditemukan' : 'Hilang';
       const newReport: LostFoundItem = {
         id: res.data.id,
-        tipe: reportType.value === 'ditemukan' ? 'Ditemukan' : 'Hilang',
+        user_id: res.data.user_id || authStore.user?.id || '',
+        tipe: tipeRaw,
+        tipeRaw,
         title: formNamaBarang.value,
         location: formLokasi.value,
         time: 'Hari ini · Baru saja',
         description: res.data.teks_konten,
         image: normalizePostImage(res.data.media_url || imagePreview.value),
-        actionText: reportType.value === 'ditemukan' ? 'Ini mungkin punya saya ↗' : 'Saya menemukan barang ini ↗',
+        contactWa: String(res.data.extra_meta?.whatsapp || formWa.value),
+        actionText:
+          tipeRaw === 'Ditemukan' ? 'Saya kehilangan ini ↗' : 'Saya menemukan ini ↗',
         isResolved: false
       };
       reports.value.unshift(newReport);
@@ -238,7 +251,36 @@ async function handleSubmitReport() {
   }
 }
 
+function formatWaInternational(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) {
+    return `62${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+function buildWhatsappLink(item: LostFoundItem): string {
+  const waInt = formatWaInternational(item.contactWa);
+  if (!waInt) return '';
+  const msg =
+    item.tipeRaw === 'Hilang'
+      ? `Halo, saya melihat laporan kehilangan '${item.title}' (${item.location}) di Menfessin Aja. Sepertinya saya menemukan barang tersebut.`
+      : `Halo, saya melihat laporan penemuan '${item.title}' (${item.location}) di Menfessin Aja. Sepertinya barang tersebut milik saya yang hilang.`;
+  return `https://wa.me/${waInt}?text=${encodeURIComponent(msg)}`;
+}
+
+function isOwnReport(item: LostFoundItem): boolean {
+  return Boolean(
+    authStore.isAuthenticated &&
+      authStore.user?.id &&
+      item.user_id &&
+      item.user_id === authStore.user.id
+  );
+}
+
 async function handleResolve(item: LostFoundItem) {
+  if (!isOwnReport(item)) return;
   try {
     const res = await apiFetch(`/api/posts/${item.id}/resolve`, {
       method: 'PUT'
@@ -408,20 +450,37 @@ function handleItemReported(postId: string) {
               </div>
 
               <!-- Action Links -->
-              <div class="flex items-center justify-between pt-3 mt-2 border-t border-border/40 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-3 mt-2 border-t border-border/40 text-xs">
                 <span
                   v-if="item.isResolved"
                   class="text-[11px] font-semibold text-ink-muted"
                 >
                   {{ item.actionText }}
                 </span>
-                <button
-                  v-else
-                  @click="handleResolve(item)"
-                  class="font-semibold text-primary hover:underline text-xs cursor-pointer"
-                >
-                  {{ item.actionText }}
-                </button>
+
+                <div v-else class="flex flex-wrap items-center gap-3">
+                  <a
+                    v-if="buildWhatsappLink(item)"
+                    :href="buildWhatsappLink(item)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="font-semibold text-primary hover:underline text-xs cursor-pointer"
+                  >
+                    {{ item.actionText }}
+                  </a>
+                  <span v-else class="text-[11px] text-ink-muted">
+                    Kontak WA tidak tersedia
+                  </span>
+
+                  <button
+                    v-if="isOwnReport(item)"
+                    type="button"
+                    @click="handleResolve(item)"
+                    class="text-[11px] text-ink-muted hover:text-ink underline cursor-pointer"
+                  >
+                    Tandai selesai
+                  </button>
+                </div>
 
                 <button
                   type="button"
@@ -522,13 +581,14 @@ function handleItemReported(postId: string) {
                 />
               </div>
               <div>
-                <label class="block font-semibold text-ink mb-1">No WA Kontak (Opsional)</label>
+                <label class="block font-semibold text-ink mb-1">No WA Kontak *</label>
                 <input
                   v-model="formWa"
                   @input="e => formWa = (e.target as HTMLInputElement).value.replace(/\D/g, '')"
                   type="tel"
                   maxlength="14"
                   inputmode="numeric"
+                  required
                   placeholder="081234567890"
                   class="w-full p-2.5 bg-surface border rounded-sm focus:outline-none font-mono transition-colors"
                   :class="formWa && formWaError ? 'border-red-400 focus:border-red-500' : 'border-border focus:border-ink'"

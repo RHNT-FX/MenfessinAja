@@ -389,4 +389,49 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(ownerJson.data.extra_meta?.status_barang).toBe('Terjual');
     });
   });
+
+  describe('POST /api/posts/lost_found (Nomor WA Wajib & Kontak Langsung)', () => {
+    it('menolak laporan Lost & Found tanpa nomor WhatsApp yang valid (400 Bad Request)', async () => {
+      const res = await app.request('/api/posts/lost_found', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Dompet cokelat tertinggal',
+          lokasi: 'Kantin Gedung A',
+          tipe_laporan: 'ditemukan',
+          deskripsi: 'Ada stiker kampus di bagian dalam dompet',
+        }),
+      });
+
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.success).toBe(false);
+    });
+
+    it('berhasil membuat laporan Lost & Found dengan nomor WhatsApp valid (201 Created)', async () => {
+      const res = await app.request('/api/posts/lost_found', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Flashdisk 32GB hitam',
+          lokasi: 'Lab Komputer 2',
+          tipe_laporan: 'hilang',
+          deskripsi: 'Terakhir dipakai saat praktikum pagi, ada gantungan biru',
+          whatsapp: '081234567890',
+        }),
+      });
+
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.success).toBe(true);
+      expect(json.data.kategori).toBe('lost_found');
+      expect(json.data.extra_meta?.whatsapp).toBe('081234567890');
+    });
+  });
 });

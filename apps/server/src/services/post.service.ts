@@ -330,7 +330,7 @@ export class PostService {
     deskripsi: string;
     tipeLaporan: 'hilang' | 'ditemukan';
     lokasi: string;
-    whatsapp?: string;
+    whatsapp: string;
     mediaUrl?: string;
   }): Promise<Post> {
     const { userId, judul, deskripsi, tipeLaporan, lokasi, whatsapp, mediaUrl } = input;
@@ -360,7 +360,7 @@ export class PostService {
         judul: sanitizedTitle,
         tipe_laporan: tipeLaporan,
         lokasi,
-        whatsapp: whatsapp || '',
+        whatsapp,
         is_resolved: false,
         moderation_flags: moderation.flags,
         moderation_reason: moderation.reason,
