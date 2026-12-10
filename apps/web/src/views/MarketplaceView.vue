@@ -32,15 +32,17 @@ import {
   Trash2,
   X
 } from 'lucide-vue-next';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 interface MarketplaceItem {
   id: string;
+  user_id: string;
   title: string;
   shortTitle: string;
   price: number;
   category: string;
+  conditionKey: 'baru' | 'bekas';
   condition: string;
   negotiable?: string;
   location: string;
@@ -74,7 +76,6 @@ const isSubmitting = ref(false);
 const formTitle = ref('');
 const formPrice = ref<number | ''>('');
 const formCondition = ref<'bekas' | 'baru'>('bekas');
-const formCategory = ref('Elektronik');
 const formLocation = ref('');
 const formWa = ref('');
 const formDesc = ref('');
@@ -432,23 +433,28 @@ async function loadMarketplace() {
       params: { kategori: 'marketplace' }
     });
     if (res.success && res.data?.items) {
-      products.value = res.data.items.map((item: any) => ({
-        id: item.id,
-        title: item.extra_meta?.judul || 'Barang Kampus',
-        shortTitle: item.extra_meta?.judul || 'Barang Kampus',
-        price: item.extra_meta?.harga || 0,
-        category: item.extra_meta?.kategori_barang || 'Umum',
-        condition: item.extra_meta?.kondisi === 'baru' ? 'Baru' : 'Bekas, kondisi baik',
-        negotiable: 'Bisa nego wajar',
-        location: item.extra_meta?.lokasi || 'Sekitar kampus',
-        is_boosted: item.is_boosted,
-        status: item.extra_meta?.status_barang || (item.status === 'resolved' ? 'Terjual' : 'Tersedia'),
-        image: normalizePostImage(item.media_url),
-        description: item.teks_konten,
-        sellerWa: item.extra_meta?.whatsapp || '081234567890',
-        created_at: item.created_at,
-        extra_meta: item.extra_meta
-      }));
+      products.value = res.data.items.map((item: any) => {
+        const condKey: 'baru' | 'bekas' = item.extra_meta?.kondisi === 'baru' ? 'baru' : 'bekas';
+        return {
+          id: item.id,
+          user_id: item.user_id || '',
+          title: item.extra_meta?.judul || 'Barang Kampus',
+          shortTitle: item.extra_meta?.judul || 'Barang Kampus',
+          price: item.extra_meta?.harga || 0,
+          category: condKey === 'baru' ? 'Barang Baru' : 'Barang Bekas',
+          conditionKey: condKey,
+          condition: condKey === 'baru' ? 'Baru' : 'Bekas, kondisi baik',
+          negotiable: 'Bisa nego wajar',
+          location: item.extra_meta?.lokasi || 'Sekitar kampus',
+          is_boosted: item.is_boosted,
+          status: item.extra_meta?.status_barang || (item.status === 'resolved' ? 'Terjual' : 'Tersedia'),
+          image: normalizePostImage(item.media_url),
+          description: item.teks_konten,
+          sellerWa: item.extra_meta?.whatsapp || '081234567890',
+          created_at: item.created_at,
+          extra_meta: item.extra_meta
+        };
+      });
       if (products.value.length > 0 && !selectedProduct.value) {
         selectedProduct.value = products.value[0];
       }
@@ -479,13 +485,15 @@ async function handleCreateProduct() {
     const chosenDays = clampBoostDays(boostDurationDays.value, 1);
     const chosenBoostPrice = calculateMarketplaceBoostPrice(chosenDays);
 
+    const conditionLabel = formCondition.value === 'baru' ? 'Barang Baru' : 'Barang Bekas';
+
     const res = await apiFetch('/api/posts/marketplace', {
       method: 'POST',
       body: JSON.stringify({
         judul: formTitle.value,
         harga: Number(formPrice.value),
         kondisi: formCondition.value,
-        kategori_barang: formCategory.value,
+        kategori_barang: conditionLabel,
         whatsapp: formWa.value || '081234567890',
         lokasi: formLocation.value || 'Sekitar kampus',
         deskripsi: formDesc.value,
@@ -507,10 +515,12 @@ async function handleCreateProduct() {
     if (res.success && res.data) {
       const newItem: MarketplaceItem = {
         id: res.data.id,
+        user_id: res.data.user_id || authStore.user?.id || '',
         title: res.data.extra_meta?.judul || formTitle.value,
         shortTitle: res.data.extra_meta?.judul || formTitle.value,
         price: res.data.extra_meta?.harga || Number(formPrice.value),
-        category: formCategory.value,
+        category: conditionLabel,
+        conditionKey: formCondition.value,
         condition: formCondition.value === 'baru' ? 'Baru' : 'Bekas, kondisi baik',
         negotiable: 'Bisa nego wajar',
         location: formLocation.value || 'Sekitar kampus',
@@ -571,7 +581,18 @@ async function handleCreateProduct() {
   }
 }
 
+function isOwnProduct(prod: MarketplaceItem | null | undefined): boolean {
+  return Boolean(
+    prod &&
+      authStore.isAuthenticated &&
+      authStore.user?.id &&
+      prod.user_id &&
+      prod.user_id === authStore.user.id
+  );
+}
+
 async function handleMarkSold(prod: MarketplaceItem) {
+  if (!isOwnProduct(prod)) return;
   try {
     const res = await apiFetch(`/api/posts/${prod.id}/resolve`, {
       method: 'PUT'
@@ -586,7 +607,10 @@ async function handleMarkSold(prod: MarketplaceItem) {
 
 const filteredProducts = computed(() => {
   const list = products.value.filter((p) => {
-    const matchCat = activeCategory.value === 'Semua' || p.category === activeCategory.value;
+    const matchCat =
+      activeCategory.value === 'Semua' ||
+      (activeCategory.value === 'Barang Baru' && p.conditionKey === 'baru') ||
+      (activeCategory.value === 'Barang Bekas' && p.conditionKey === 'bekas');
     const matchSearch =
       !searchQuery.value ||
       p.title.toLowerCase().includes(searchQuery.value.toLowerCase()) ||
@@ -603,6 +627,16 @@ const filteredProducts = computed(() => {
     const timeA = a.created_at ? Date.parse(a.created_at) : 0;
     return (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA);
   });
+});
+
+watch(filteredProducts, (list) => {
+  if (list.length === 0) {
+    selectedProduct.value = null;
+    return;
+  }
+  if (!selectedProduct.value || !list.some((item) => item.id === selectedProduct.value?.id)) {
+    selectedProduct.value = list[0];
+  }
 });
 
 function formatRupiah(num: number) {
@@ -656,7 +690,7 @@ function formatRupiah(num: number) {
         <!-- Filter Pills -->
         <div class="flex items-center gap-2 overflow-x-auto text-xs pb-1 sm:pb-0">
           <button
-            v-for="cat in ['Semua', 'Elektronik', 'Perlengkapan kos', 'Buku']"
+            v-for="cat in ['Semua', 'Barang Bekas', 'Barang Baru']"
             :key="cat"
             @click="activeCategory = cat"
             class="px-3 py-1.5 rounded-sm font-medium transition-colors whitespace-nowrap"
@@ -850,9 +884,9 @@ function formatRupiah(num: number) {
               Pembayaran dan ambil barang diatur lewat WhatsApp. Menfessin Aja tidak menyediakan checkout atau pengiriman.
             </div>
 
-            <div class="flex items-center justify-between text-xs">
+            <div class="flex items-center justify-between gap-2 text-xs">
               <button
-                v-if="selectedProduct.status !== 'Terjual'"
+                v-if="selectedProduct.status !== 'Terjual' && isOwnProduct(selectedProduct)"
                 @click="handleMarkSold(selectedProduct)"
                 class="text-xs text-ink-muted hover:text-ink underline cursor-pointer"
               >
@@ -861,7 +895,7 @@ function formatRupiah(num: number) {
               <button
                 type="button"
                 @click="openReportListing(selectedProduct)"
-                class="text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                class="ml-auto text-xs flex items-center gap-1 transition-colors cursor-pointer"
                 :class="
                   reportedProductIds.has(selectedProduct.id)
                     ? 'text-emerald-700 font-semibold'

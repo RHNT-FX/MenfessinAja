@@ -306,8 +306,13 @@ export class PostController {
    */
   static async resolvePost(c: Context) {
     try {
+      const user = c.get('user');
+      if (!user?.id) {
+        return c.json({ success: false, error: 'Otentikasi diperlukan' }, 401);
+      }
+
       const postId = c.req.param('id') || '';
-      const updated = await PostService.resolvePost(postId);
+      const updated = await PostService.resolvePost(postId, String(user.id), user.role);
       if (!updated) {
         return c.json({ success: false, error: 'Postingan tidak ditemukan' }, 404);
       }
@@ -318,7 +323,8 @@ export class PostController {
         data: updated
       });
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal memperbarui status' }, 500);
+      const status = err?.statusCode === 403 ? 403 : 500;
+      return c.json({ success: false, error: err.message || 'Gagal memperbarui status' }, status);
     }
   }
 

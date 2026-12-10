@@ -376,9 +376,22 @@ export class PostService {
   }
 
   /**
-   * Menandai postingan selesai / terjual (resolve)
+   * Menandai postingan selesai / terjual (resolve) — hanya pemilik atau admin
    */
-  static async resolvePost(postId: string): Promise<Post | null> {
+  static async resolvePost(postId: string, userId: string, role?: string): Promise<Post | null> {
+    const post = await PostRepository.findById(postId);
+    if (!post) {
+      return null;
+    }
+
+    if (post.user_id !== userId && role !== 'admin') {
+      const err = new Error(
+        'Hanya pemilik kiriman yang dapat menandai barang ini sudah terjual/selesai'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 403;
+      throw err;
+    }
+
     return PostRepository.update(postId, {
       status: 'resolved',
       extra_meta: {

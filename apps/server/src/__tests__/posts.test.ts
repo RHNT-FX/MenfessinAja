@@ -341,5 +341,52 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       const mktFeedJson = await mktFeedRes.json();
       expect(mktFeedJson.data.items.find((p: any) => p.id === flaggedPostId)).toBeDefined();
     });
+
+    it('PUT /api/posts/:id/resolve hanya mengizinkan pemilik postingan menandai barang sudah terjual (403 untuk user lain)', async () => {
+      // Buat listing marketplace bersih sebagai pemilik (memberToken)
+      const createRes = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Kipas angin meja kos mulus',
+          deskripsi: 'Dipakai 3 bulan saja, angin masih kencang dan tidak berisik.',
+          harga: 85000,
+          kondisi: 'bekas',
+          kategori_barang: 'Barang Bekas',
+          whatsapp: '081234567890',
+          lokasi: 'Asrama ITK',
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const created = await createRes.json();
+      const postId = created.data.id;
+
+      // User lain mendaftar & mencoba menandai terjual -> wajib ditolak 403
+      const intruder = await AuthService.register({
+        email: `intruder_${Date.now()}@gmail.com`,
+        password: 'passwordBaru123',
+        turnstile_token: 'valid-test-token',
+      });
+
+      const forbiddenRes = await app.request(`/api/posts/${postId}/resolve`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${intruder.token}` },
+      });
+      expect(forbiddenRes.status).toBe(403);
+
+      // Pemilik asli menandai sudah terjual -> 200 OK
+      const ownerRes = await app.request(`/api/posts/${postId}/resolve`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(ownerRes.status).toBe(200);
+      const ownerJson = await ownerRes.json();
+      expect(ownerJson.success).toBe(true);
+      expect(ownerJson.data.status).toBe('resolved');
+      expect(ownerJson.data.extra_meta?.status_barang).toBe('Terjual');
+    });
   });
 });
