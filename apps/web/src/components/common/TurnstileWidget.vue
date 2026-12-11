@@ -38,13 +38,41 @@ const isNativeTurnstileActive = ref(false);
 // State mode lokal / offline simulation
 const isVerifying = ref(false);
 const isVerified = ref(Boolean(props.modelValue));
+let skipNextEmptyWatchReset = false;
+
+function resetNativeWidget(): boolean {
+  if (isNativeTurnstileActive.value && widgetId.value && (window as any).turnstile) {
+    try {
+      isVerified.value = false;
+      isVerifying.value = true;
+      (window as any).turnstile.reset(widgetId.value);
+      return true;
+    } catch {
+      isVerifying.value = false;
+      return false;
+    }
+  }
+  return false;
+}
 
 watch(
   () => props.modelValue,
-  (newVal) => {
+  (newVal, oldVal) => {
     isVerified.value = Boolean(newVal);
+    if (!newVal && oldVal) {
+      if (skipNextEmptyWatchReset) {
+        skipNextEmptyWatchReset = false;
+        return;
+      }
+      isVerifying.value = false;
+      resetNativeWidget();
+    }
   }
 );
+
+defineExpose({
+  reset: () => resetNativeWidget()
+});
 
 let checkInterval: ReturnType<typeof setInterval> | null = null;
 
@@ -102,8 +130,10 @@ function renderNativeTurnstile(): boolean {
         'expired-callback': () => {
           isVerified.value = false;
           isVerifying.value = false;
+          skipNextEmptyWatchReset = true;
           emit('update:modelValue', '');
           emit('reset');
+          resetNativeWidget();
         }
       });
       return true;
@@ -136,12 +166,10 @@ function handleReset(e: Event) {
   e.stopPropagation();
   isVerified.value = false;
   isVerifying.value = false;
+  skipNextEmptyWatchReset = true;
   emit('update:modelValue', '');
   emit('reset');
-
-  if (isNativeTurnstileActive.value && widgetId.value && (window as any).turnstile) {
-    (window as any).turnstile.reset(widgetId.value);
-  }
+  resetNativeWidget();
 }
 </script>
 
@@ -149,6 +177,15 @@ function handleReset(e: Event) {
   <div class="select-none my-1">
     <!-- Container untuk widget native Cloudflare Turnstile (jika script online) -->
     <div v-show="isNativeTurnstileActive" ref="containerRef" class="my-1"></div>
+    <button
+      v-if="isNativeTurnstileActive && !isVerified"
+      type="button"
+      @click="resetNativeWidget"
+      class="text-[11px] text-primary hover:underline inline-flex items-center gap-1 mt-1 cursor-pointer"
+    >
+      <RefreshCw class="w-3 h-3" />
+      <span>Muat ulang verifikasi Cloudflare</span>
+    </button>
 
     <!-- Interactive Offline / Standalone Cloudflare Widget -->
     <div
