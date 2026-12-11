@@ -75,14 +75,14 @@ function handleLogout() {
 
         <!-- Tampilan jika user sudah login -->
         <template v-if="authStore.isAuthenticated">
-          <!-- Badge Admin (pill rounded-full), hanya tampil untuk role admin -->
+          <!-- Badge Admin (pill rounded-full), ringkas di mobile agar navbar tidak penuh -->
           <router-link
             v-if="authStore.isAdmin"
             to="/admin"
-            class="flex items-center gap-1.5 px-3 py-1.5 bg-ink text-canvas rounded-full text-xs font-semibold hover:bg-ink/90 transition-colors"
+            class="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-ink text-canvas rounded-full text-xs font-semibold hover:bg-ink/90 transition-colors shrink-0"
           >
             <ShieldCheck class="w-3.5 h-3.5 text-blue-300" />
-            <span>ADMIN • Sesi aman</span>
+            <span>ADMIN</span><span class="hidden sm:inline"> • Sesi aman</span>
           </router-link>
 
           <!-- Tombol menuju halaman Profil Saya (ring-2 aktif saat berada di /profil) -->

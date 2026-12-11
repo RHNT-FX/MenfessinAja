@@ -8,6 +8,7 @@
 // =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
+import MarketplaceDetailPanel from '@/components/marketplace/MarketplaceDetailPanel.vue';
 import MarketplaceProductCard from '@/components/marketplace/MarketplaceProductCard.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
@@ -26,13 +27,9 @@ import {
   MARKETPLACE_BOOST_MIN_DAYS
 } from '@menfessin-aja/shared';
 import {
-  ArrowRight,
   CheckCircle2,
-  Clock,
   Crop,
-  Flag,
   Image as ImageIcon,
-  ImageOff,
   Loader2,
   Plus,
   QrCode,
@@ -75,6 +72,7 @@ const authStore = useAuthStore();
 const searchQuery = ref('');
 const activeCategory = ref('Semua');
 const selectedProduct = ref<MarketplaceItem | null>(null);
+const isMobileDetailOpen = ref(false);
 const products = ref<MarketplaceItem[]>([]);
 const isLoading = ref(false);
 const errorMsg = ref('');
@@ -652,13 +650,22 @@ const filteredProducts = computed(() => {
   });
 });
 
+function handleSelectProduct(prod: MarketplaceItem) {
+  selectedProduct.value = prod;
+  if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+    isMobileDetailOpen.value = true;
+  }
+}
+
 watch(filteredProducts, (list) => {
   if (list.length === 0) {
     selectedProduct.value = null;
+    isMobileDetailOpen.value = false;
     return;
   }
   if (!selectedProduct.value || !list.some((item) => item.id === selectedProduct.value?.id)) {
     selectedProduct.value = list[0];
+    isMobileDetailOpen.value = false;
   }
 });
 
@@ -673,7 +680,7 @@ function formatRupiah(num: number) {
     <AppSidebar />
 
     <!-- Main Content Area -->
-    <div class="flex-1 min-w-0">
+    <div class="flex-1 min-w-0 w-full">
       <!-- Header Section (Sesuai Figma 07_Marketplace_Desktop.png) -->
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
         <div>
@@ -749,9 +756,9 @@ function formatRupiah(num: number) {
       </div>
 
       <!-- Layout 2 Kolom Grid 12-Kolom (lg:grid-cols-12): Katalog Kartu Kiri + Panel Detail Sticky Kanan -->
-      <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <!-- Kiri (7 kolom): Grid Produk 1 kolom di mobile, 2 kolom di sm (>= 640px) -->
-        <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+        <!-- Kiri (7 kolom): Grid Produk 2 kolom langsung di mobile (ala Facebook Marketplace) & tablet/desktop -->
+        <div class="lg:col-span-7 grid grid-cols-2 gap-2.5 sm:gap-4">
           <MarketplaceProductCard
             v-for="prod in filteredProducts"
             :key="prod.id"
@@ -760,120 +767,27 @@ function formatRupiah(num: number) {
             :is-boosted="isItemBoostActive(prod)"
             :boost-remaining="getItemBoostRemaining(prod)"
             :formatted-price="formatRupiah(prod.price)"
-            @select="selectedProduct = prod"
+            @select="handleSelectProduct(prod)"
             @image-error="prod.image = ''"
           />
         </div>
 
-        <!-- Right: Sticky Product Detail Card (Sesuai Figma 07) -->
-        <div v-if="selectedProduct" class="lg:col-span-5 bg-surface border border-border p-6 rounded-sm sticky top-24 shadow-xs">
-          <div>
-            <!-- Header Detail -->
-            <div class="flex items-center justify-between text-[11px] text-ink-muted mb-2">
-              <span class="font-bold uppercase tracking-wider text-primary">DETAIL BARANG</span>
-              <span class="px-2 py-0.5 rounded-xs text-[10px] font-semibold" :class="selectedProduct.status === 'Terjual' ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'">
-                {{ selectedProduct.status }}
-              </span>
-            </div>
-
-            <div
-              v-if="isItemBoostActive(selectedProduct)"
-              class="mb-3 px-2.5 py-1.5 bg-primary-soft border border-primary/20 rounded-xs text-[11px] font-semibold text-primary flex items-center justify-between gap-2"
-            >
-              <span class="flex items-center gap-1">
-                <Sparkles class="w-3.5 h-3.5" />
-                Boost Listing Aktif
-              </span>
-              <span class="flex items-center gap-1 text-[10px] text-primary/80">
-                <Clock class="w-3 h-3" />
-                {{ getItemBoostRemaining(selectedProduct) }}
-              </span>
-            </div>
-
-            <!-- Big Image Preview (1:1 Kotak) -->
-            <div class="w-full aspect-square max-w-[380px] mx-auto bg-surface-muted rounded-xs overflow-hidden mb-4 border border-border">
-              <img
-                v-if="selectedProduct.image"
-                :src="selectedProduct.image"
-                :alt="selectedProduct.title"
-                @error="selectedProduct.image = ''"
-                class="w-full h-full object-cover"
-              />
-              <div
-                v-else
-                class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none"
-              >
-                <ImageOff class="w-9 h-9 opacity-55 mb-1.5" />
-                <span class="text-[11px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
-                <span class="text-[10px] opacity-60">Penjual tidak melampirkan foto</span>
-              </div>
-            </div>
-
-            <h2 class="font-serif text-xl text-ink font-normal mb-1">
-              {{ selectedProduct.title }}
-            </h2>
-            <div class="text-2xl font-bold text-ink mb-4">
-              {{ formatRupiah(selectedProduct.price) }}
-            </div>
-
-            <!-- Meta details row -->
-            <div class="grid grid-cols-2 gap-2 text-xs border-t border-b border-border py-3 mb-4">
-              <div>
-                <span class="text-[10px] text-ink-muted block">Kondisi</span>
-                <span class="font-medium text-ink">{{ selectedProduct.condition }}</span>
-              </div>
-              <div>
-                <span class="text-[10px] text-ink-muted block">Lokasi temu</span>
-                <span class="font-medium text-ink">{{ selectedProduct.location }}</span>
-              </div>
-            </div>
-
-            <!-- Description -->
-            <div class="text-xs text-ink leading-relaxed mb-6 whitespace-pre-line">
-              <span class="font-bold block mb-1 text-[11px] uppercase tracking-wider text-ink-muted">Catatan Penjual</span>
-              {{ selectedProduct.description }}
-            </div>
-
-            <!-- WhatsApp Chat Button (Sesuai Figma) -->
-            <a
-              :href="`https://wa.me/${selectedProduct.sellerWa}?text=Halo,%20saya%20tertarik%20dengan%20barang%20'${encodeURIComponent(selectedProduct.title)}'%20di%20Menfessin%20Aja.`"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="w-full bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold py-3 px-4 rounded-sm flex items-center justify-center gap-2 shadow-xs transition-all mb-3"
-            >
-              <span>Hubungi penjual via WhatsApp</span>
-              <ArrowRight class="w-3.5 h-3.5" />
-            </a>
-
-            <!-- Sepakati Langsung Box (Sesuai Figma) -->
-            <div class="p-3 bg-primary-soft text-xs text-ink leading-relaxed rounded-xs mb-3">
-              <span class="font-bold text-primary block mb-0.5">Sepakati langsung dengan penjual.</span>
-              Pembayaran dan ambil barang diatur lewat WhatsApp. Menfessin Aja tidak menyediakan checkout atau pengiriman.
-            </div>
-
-            <div class="flex items-center justify-between gap-2 text-xs">
-              <button
-                v-if="selectedProduct.status !== 'Terjual' && isOwnProduct(selectedProduct)"
-                @click="handleMarkSold(selectedProduct)"
-                class="text-xs text-ink-muted hover:text-ink underline cursor-pointer"
-              >
-                Tandai sudah terjual
-              </button>
-              <button
-                type="button"
-                @click="openReportListing(selectedProduct)"
-                class="ml-auto text-xs flex items-center gap-1 transition-colors cursor-pointer"
-                :class="
-                  reportedProductIds.has(selectedProduct.id)
-                    ? 'text-emerald-700 font-semibold'
-                    : 'text-ink-muted hover:text-red-700'
-                "
-              >
-                <Flag class="w-3 h-3" />
-                <span>{{ reportedProductIds.has(selectedProduct.id) ? 'Listing dilaporkan' : 'Laporkan listing' }}</span>
-              </button>
-            </div>
-          </div>
+        <!-- Kanan (5 kolom): Panel Detail Sticky khusus Desktop (>= 1024px); di mobile muncul sebagai modal saat item diklik -->
+        <div
+          v-if="selectedProduct"
+          class="hidden lg:block lg:col-span-5 bg-surface border border-border p-6 rounded-sm sticky top-24 shadow-xs"
+        >
+          <MarketplaceDetailPanel
+            :product="selectedProduct"
+            :formatted-price="formatRupiah(selectedProduct.price)"
+            :is-boosted="isItemBoostActive(selectedProduct)"
+            :boost-remaining="getItemBoostRemaining(selectedProduct)"
+            :is-owner="isOwnProduct(selectedProduct)"
+            :is-reported="reportedProductIds.has(selectedProduct.id)"
+            @mark-sold="handleMarkSold(selectedProduct)"
+            @report="openReportListing(selectedProduct)"
+            @image-error="selectedProduct.image = ''"
+          />
         </div>
       </div>
     </div>
@@ -1295,6 +1209,31 @@ function formatRupiah(num: number) {
       @close="isCropModalOpen = false"
       @cropped="handleCropConfirm"
     />
+
+    <!-- MODAL / BOTTOM-SHEET DETAIL BARANG MOBILE & TABLET (Ala Facebook Marketplace) -->
+    <Teleport to="body">
+      <div
+        v-if="isMobileDetailOpen && selectedProduct"
+        class="lg:hidden fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+        @click.self="isMobileDetailOpen = false"
+      >
+        <div class="w-full sm:max-w-md max-h-[90vh] bg-surface border border-border rounded-t-md sm:rounded-sm overflow-y-auto p-5 shadow-2xl">
+          <MarketplaceDetailPanel
+            :product="selectedProduct"
+            :formatted-price="formatRupiah(selectedProduct.price)"
+            :is-boosted="isItemBoostActive(selectedProduct)"
+            :boost-remaining="getItemBoostRemaining(selectedProduct)"
+            :is-owner="isOwnProduct(selectedProduct)"
+            :is-reported="reportedProductIds.has(selectedProduct.id)"
+            :show-close="true"
+            @close="isMobileDetailOpen = false"
+            @mark-sold="handleMarkSold(selectedProduct)"
+            @report="openReportListing(selectedProduct)"
+            @image-error="selectedProduct.image = ''"
+          />
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 

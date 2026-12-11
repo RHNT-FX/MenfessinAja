@@ -34,10 +34,10 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <!-- Kartu laporan: border 1px #CDCAC1, sudut rounded-sm (2px), hover menggelapkan border -->
-  <article class="bg-surface border border-border p-4 rounded-sm flex flex-col sm:flex-row gap-4 hover:border-ink/40 transition-colors">
-    <!-- Thumbnail Gambar Kotak (lebar penuh di mobile, 144px / w-36 h-36 di layar >= 640px) -->
-    <div class="w-full sm:w-36 h-36 shrink-0 bg-surface-muted border border-border/60 rounded-xs overflow-hidden">
+  <!-- Kartu laporan: tetap horizontal kompak di mobile & desktop (flex-row) dengan thumbnail kotak 1:1 -->
+  <article class="bg-surface border border-border p-3.5 sm:p-4 rounded-sm flex flex-row gap-3 sm:gap-4 hover:border-ink/40 transition-colors">
+    <!-- Thumbnail Gambar Kotak 1:1 (96px di mobile, 144px di sm >= 640px) agar tidak membesar di HP -->
+    <div class="w-24 h-24 sm:w-36 sm:h-36 aspect-square shrink-0 bg-surface-muted border border-border/60 rounded-xs overflow-hidden">
       <img
         v-if="item.image"
         :src="item.image"
@@ -48,16 +48,16 @@ const emit = defineEmits<{
       <!-- Placeholder jika pelapor tidak melampirkan foto -->
       <div
         v-else
-        class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none"
+        class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none p-1 text-center"
       >
-        <ImageOff class="w-6 h-6 opacity-55 mb-1" />
-        <span class="text-[10px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
-        <span class="text-[9px] opacity-60">Tidak ada foto</span>
+        <ImageOff class="w-5 h-5 sm:w-6 sm:h-6 opacity-55 mb-1" />
+        <span class="text-[9px] sm:text-[10px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
+        <span class="hidden sm:inline text-[9px] opacity-60">Tidak ada foto</span>
       </div>
     </div>
 
-    <!-- Konten Detail Laporan -->
-    <div class="flex-1 flex flex-col justify-between">
+    <!-- Konten Detail Laporan (min-w-0 mencegah overflow di layar sempit 360px) -->
+    <div class="flex-1 min-w-0 flex flex-col justify-between">
       <div>
         <!-- Badge Status: Ditemukan (hijau), Hilang (kuning amber), Selesai (abu-abu) -->
         <div class="mb-1">
@@ -73,19 +73,19 @@ const emit = defineEmits<{
           </span>
         </div>
 
-        <h3 class="font-serif text-lg text-ink font-normal leading-snug mb-1">
+        <h3 class="font-serif text-base sm:text-lg text-ink font-normal leading-snug mb-0.5 sm:mb-1 break-words">
           {{ item.title }}
         </h3>
 
-        <div class="text-xs font-semibold text-ink mb-1">
+        <div class="text-[11px] sm:text-xs font-semibold text-ink mb-0.5 truncate">
           {{ item.location }}
         </div>
 
-        <div class="text-[11px] text-ink-muted mb-2">
+        <div class="text-[10px] sm:text-[11px] text-ink-muted mb-1.5 sm:mb-2">
           {{ item.time }}
         </div>
 
-        <p class="text-xs text-ink leading-relaxed line-clamp-2">
+        <p class="text-[11px] sm:text-xs text-ink leading-relaxed line-clamp-2 break-words">
           {{ item.description }}
         </p>
       </div>

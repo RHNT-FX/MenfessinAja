@@ -8,12 +8,13 @@
 // - Gaya visual: border kartu 1px (#CDCAC1), radius rounded-sm (2px), aksen #284DB0.
 // =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
 import MenfessComposerBar from '@/components/menfess/MenfessComposerBar.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
-import { compressImageToWebp } from '@/utils/imageCompressor';
+import type { CompressionResult } from '@/utils/imageCompressor';
 import { MENFESS_TOPICS, findTopicByAny, getPostTopicKey, normalizeTopicKey } from '@/utils/topics';
 import {
   computeBoostExpiresAt,
@@ -26,6 +27,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Crop,
   Flag,
   Image as ImageIcon,
   Loader2,
@@ -381,39 +383,51 @@ function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   composeResult.value = null;
 }
 
-// WebP image compression state (SRS 1.3.3 & NFR-001)
+// WebP image compression & 1:1 cropper state (SRS 1.3.3 & NFR-001)
 const imagePreview = ref('');
 const imageCompressionInfo = ref<{ originalKb: number; compressedKb: number; reduction: number } | null>(null);
-const isCompressing = ref(false);
+const rawImageFile = ref<File | null>(null);
+const isCropModalOpen = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 
 function triggerFileInput() {
   fileInputRef.value?.click();
 }
 
-async function handleFileSelect(event: Event) {
+function handleFileSelect(event: Event) {
   const target = event.target as HTMLInputElement;
-  if (!target.files || target.files.length === 0) return;
-  const file = target.files[0];
-  isCompressing.value = true;
-  try {
-    const res = await compressImageToWebp(file, 100);
-    imagePreview.value = res.dataUrl;
-    imageCompressionInfo.value = {
-      originalKb: res.originalSizeKb,
-      compressedKb: res.compressedSizeKb,
-      reduction: res.reductionPercentage
-    };
-  } catch (err: any) {
-    alert(err.message || 'Gagal mengompresi gambar');
-  } finally {
-    isCompressing.value = false;
+  const file = target.files?.[0];
+  target.value = '';
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    alert('Mohon pilih berkas gambar yang valid (JPEG, PNG, atau WebP).');
+    return;
+  }
+  rawImageFile.value = file;
+  isCropModalOpen.value = true;
+}
+
+function handleCropConfirm(res: CompressionResult) {
+  imagePreview.value = res.dataUrl;
+  imageCompressionInfo.value = {
+    originalKb: res.originalSizeKb,
+    compressedKb: res.compressedSizeKb,
+    reduction: res.reductionPercentage
+  };
+  isCropModalOpen.value = false;
+}
+
+function handleOpenRecrop() {
+  if (rawImageFile.value) {
+    isCropModalOpen.value = true;
   }
 }
 
 function removeImage() {
   imagePreview.value = '';
   imageCompressionInfo.value = null;
+  rawImageFile.value = null;
+  isCropModalOpen.value = false;
   if (fileInputRef.value) {
     fileInputRef.value.value = '';
   }
@@ -998,9 +1012,9 @@ function handlePostReported(postId: string) {
             {{ post.teks_konten }}
           </p>
 
-          <!-- Post Media / Image (WebP) -->
-          <div v-if="post.media_url" class="my-3 rounded-sm overflow-hidden border border-border max-h-96">
-            <img :src="post.media_url" alt="Media menfess" class="w-full h-auto max-h-96 object-cover" />
+          <!-- Media / Foto Menfess kotak 1:1 proporsional agar tidak terlalu panjang di desktop -->
+          <div v-if="post.media_url" class="my-3 w-full max-w-[360px] sm:max-w-[400px] aspect-square bg-surface-muted rounded-sm overflow-hidden border border-border">
+            <img :src="post.media_url" alt="Media menfess" class="w-full h-full object-cover" />
           </div>
 
           <!-- Interaction Bar (Sesuai Figma) -->
@@ -1380,36 +1394,46 @@ function handlePostReported(postId: string) {
               @change="handleFileSelect"
             />
 
-            <!-- Preview Image jika sudah dipilih -->
-            <div v-if="imagePreview" class="relative w-full h-40 bg-canvas border border-border rounded-sm overflow-hidden mb-2">
-              <img :src="imagePreview" alt="Preview WebP" class="w-full h-full object-cover" />
-              <button
-                type="button"
-                @click="removeImage"
-                class="absolute top-2 right-2 p-1 bg-black/70 text-white rounded-full hover:bg-black transition-colors"
-                title="Hapus foto"
-              >
-                <X class="w-3.5 h-3.5" />
-              </button>
+            <!-- Preview Image 1:1 jika sudah dipilih + tombol Crop ulang -->
+            <div v-if="imagePreview" class="relative w-full max-w-[240px] mx-auto aspect-square bg-canvas border border-border rounded-sm overflow-hidden mb-2">
+              <img :src="imagePreview" alt="Preview WebP 1:1" class="w-full h-full object-cover" />
+              <div class="absolute top-2 right-2 flex items-center gap-1.5">
+                <button
+                  v-if="rawImageFile"
+                  type="button"
+                  @click="handleOpenRecrop"
+                  class="px-2 py-1 bg-black/75 hover:bg-black text-white text-[10px] font-semibold rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Atur ulang posisi crop 1:1"
+                >
+                  <Crop class="w-3 h-3" />
+                  <span>Crop</span>
+                </button>
+                <button
+                  type="button"
+                  @click="removeImage"
+                  class="p-1 bg-black/75 text-white rounded-full hover:bg-black transition-colors cursor-pointer"
+                  title="Hapus foto"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
               <div v-if="imageCompressionInfo" class="absolute bottom-2 left-2 px-2 py-0.5 bg-emerald-700 text-white text-[10px] font-bold rounded-xs shadow-xs">
-                ✓ WebP • {{ imageCompressionInfo.compressedKb }} KB (Hemat {{ imageCompressionInfo.reduction }}%)
+                ✓ 1:1 WebP • {{ imageCompressionInfo.compressedKb }} KB (Hemat {{ imageCompressionInfo.reduction }}%)
               </div>
             </div>
 
             <!-- Button Tambah Foto -->
-            <div v-else class="flex items-center gap-3">
+            <div v-else class="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 @click="triggerFileInput"
-                :disabled="isCompressing"
-                class="inline-flex items-center gap-1.5 px-3 py-2 bg-surface border border-border text-xs font-semibold text-ink hover:bg-surface-muted rounded-sm transition-colors cursor-pointer disabled:opacity-50"
+                class="inline-flex items-center gap-1.5 px-3 py-2 bg-surface border border-border text-xs font-semibold text-ink hover:bg-surface-muted rounded-sm transition-colors cursor-pointer"
               >
-                <Loader2 v-if="isCompressing" class="w-3.5 h-3.5 animate-spin text-primary" />
-                <ImageIcon v-else class="w-3.5 h-3.5" />
-                <span>{{ isCompressing ? 'Mengompresi ke WebP...' : 'Tambahkan foto' }}</span>
+                <ImageIcon class="w-3.5 h-3.5" />
+                <span>Tambahkan foto</span>
               </button>
               <span class="text-[10px] text-ink-muted">
-                Opsional · Otomatis dikonversi ke WebP ≤100 KB
+                Opsional · Bisa di-crop 1:1 · otomatis WebP ≤100 KB
               </span>
             </div>
           </div>
@@ -1575,6 +1599,16 @@ function handlePostReported(postId: string) {
       category-label="Menfess"
       @close="isReportModalOpen = false"
       @reported="handlePostReported"
+    />
+
+    <!-- MODAL CROP FOTO 1:1 -->
+    <ImageCropperModal
+      :open="isCropModalOpen"
+      :file="rawImageFile"
+      :output-size="800"
+      :target-max-kb="100"
+      @close="isCropModalOpen = false"
+      @cropped="handleCropConfirm"
     />
   </div>
 </template>

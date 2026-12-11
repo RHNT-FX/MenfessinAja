@@ -7,18 +7,21 @@
 // - Klik tombol aksi ('Saya menemukan ini ↗' / 'Saya kehilangan ini ↗') langsung ke chat WhatsApp.
 // =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
 import LostFoundCard from '@/components/lost-found/LostFoundCard.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import {
+  Crop,
   Image as ImageIcon,
   Loader2,
+  Plus,
   Search,
   X
 } from 'lucide-vue-next';
-import { compressImageToWebp } from '@/utils/imageCompressor';
+import type { CompressionResult } from '@/utils/imageCompressor';
 import { normalizePostImage } from '@/utils/noImage';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -54,6 +57,7 @@ const turnstileToken = ref('');
 const isSubmitting = ref(false);
 const isSubmitted = ref(false);
 const formError = ref('');
+const isMobileFormOpen = ref(false);
 
 // Form Validations
 const formNamaBarangError = computed(() => {
@@ -86,34 +90,46 @@ const isFormValid = computed(() => {
   return !formNamaBarangError.value && !formLokasiError.value && !formCiriError.value && !formWaError.value && Boolean(turnstileToken.value);
 });
 
-// WebP image compression state (SRS 1.3.3 & NFR-001)
+// WebP image compression & 1:1 cropper state (SRS 1.3.3 & NFR-001)
 const imagePreview = ref('');
 const imageCompressionInfo = ref<{ originalKb: number; compressedKb: number; reduction: number } | null>(null);
-const isCompressing = ref(false);
+const rawImageFile = ref<File | null>(null);
+const isCropModalOpen = ref(false);
 
-async function handleFileSelect(event: Event) {
+function handleFileSelect(event: Event) {
   const target = event.target as HTMLInputElement;
-  if (!target.files || target.files.length === 0) return;
-  const file = target.files[0];
-  isCompressing.value = true;
-  try {
-    const res = await compressImageToWebp(file, 100);
-    imagePreview.value = res.dataUrl;
-    imageCompressionInfo.value = {
-      originalKb: res.originalSizeKb,
-      compressedKb: res.compressedSizeKb,
-      reduction: res.reductionPercentage
-    };
-  } catch (err: any) {
-    alert(err.message || 'Gagal mengompresi gambar');
-  } finally {
-    isCompressing.value = false;
+  const file = target.files?.[0];
+  target.value = '';
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    alert('Mohon pilih berkas gambar yang valid (JPEG, PNG, atau WebP).');
+    return;
+  }
+  rawImageFile.value = file;
+  isCropModalOpen.value = true;
+}
+
+function handleCropConfirm(res: CompressionResult) {
+  imagePreview.value = res.dataUrl;
+  imageCompressionInfo.value = {
+    originalKb: res.originalSizeKb,
+    compressedKb: res.compressedSizeKb,
+    reduction: res.reductionPercentage
+  };
+  isCropModalOpen.value = false;
+}
+
+function handleOpenRecrop() {
+  if (rawImageFile.value) {
+    isCropModalOpen.value = true;
   }
 }
 
 function removeImage() {
   imagePreview.value = '';
   imageCompressionInfo.value = null;
+  rawImageFile.value = null;
+  isCropModalOpen.value = false;
 }
 
 const reports = ref<LostFoundItem[]>([]);
@@ -210,6 +226,7 @@ async function handleSubmitReport() {
       formCiri.value = '';
       formWa.value = '';
       removeImage();
+      isMobileFormOpen.value = false;
       alert(
         res.message ||
           'Laporan Anda terdeteksi memerlukan peninjauan oleh AI Moderator sebelum ditayangkan.'
@@ -237,6 +254,7 @@ async function handleSubmitReport() {
       };
       reports.value.unshift(newReport);
       isSubmitted.value = true;
+      isMobileFormOpen.value = false;
 
       // Reset form
       formNamaBarang.value = '';
@@ -328,18 +346,29 @@ function handleItemReported(postId: string) {
     <AppSidebar />
 
     <!-- Main Content Area -->
-    <div class="flex-1 min-w-0">
-      <!-- Header Section (Sesuai Figma 09) -->
-      <div class="mb-6">
-        <div class="text-[11px] font-semibold text-ink-muted tracking-wider uppercase mb-1">
-          LOST & FOUND / SALING BANTU
+    <div class="flex-1 min-w-0 w-full">
+      <!-- Header Section + Tombol Buat Laporan cepat di Mobile/Tablet (< xl) -->
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div>
+          <div class="text-[11px] font-semibold text-ink-muted tracking-wider uppercase mb-1">
+            LOST & FOUND / SALING BANTU
+          </div>
+          <h1 class="font-serif text-3xl sm:text-4xl text-ink font-normal leading-tight">
+            Dicari. Ditemukan. Pulang.
+          </h1>
+          <p class="text-xs sm:text-sm text-ink-muted mt-1.5">
+            Ketinggalan bukan berarti hilang selamanya. Cek papan ini dulu.
+          </p>
         </div>
-        <h1 class="font-serif text-3xl sm:text-4xl text-ink font-normal leading-tight">
-          Dicari. Ditemukan. Pulang.
-        </h1>
-        <p class="text-xs sm:text-sm text-ink-muted mt-1.5">
-          Ketinggalan bukan berarti hilang selamanya. Cek papan ini dulu.
-        </p>
+
+        <button
+          type="button"
+          @click="isMobileFormOpen = true"
+          class="xl:hidden bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-4 py-2.5 rounded-sm transition-all flex items-center justify-center gap-1.5 shrink-0 shadow-xs cursor-pointer"
+        >
+          <Plus class="w-4 h-4" />
+          <span>Buat Laporan</span>
+        </button>
       </div>
 
       <!-- Search Input Bar (Sesuai Figma) -->
@@ -356,7 +385,7 @@ function handleItemReported(postId: string) {
       </div>
 
       <!-- Filter Categories Tabs (Sesuai Figma) -->
-      <div class="flex items-center gap-6 border-b border-border pb-2.5 mb-5 text-xs font-medium">
+      <div class="flex items-center gap-5 sm:gap-6 border-b border-border pb-2.5 mb-5 text-xs font-medium overflow-x-auto whitespace-nowrap">
         <button
           v-for="flt in ['Semua', 'Hilang', 'Ditemukan', 'Selesai']"
           :key="flt"
@@ -411,9 +440,25 @@ function handleItemReported(postId: string) {
           />
         </div>
 
-        <!-- Right: Create Report Form (Sesuai Figma 09) -->
-        <div class="xl:col-span-5 bg-surface border border-border p-6 rounded-sm shadow-xs sticky top-24">
-          <div class="mb-4">
+        <!-- Kanan: Form Buat Laporan (Modal/Bottom-Sheet di Mobile & Tablet, Panel Sticky di Desktop xl >= 1280px) -->
+        <div
+          :class="
+            isMobileFormOpen
+              ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 xl:static xl:z-auto xl:bg-transparent xl:backdrop-blur-none xl:block xl:p-0 xl:col-span-5'
+              : 'hidden xl:block xl:col-span-5'
+          "
+          @click.self="isMobileFormOpen = false"
+        >
+          <div class="bg-surface border border-border p-5 sm:p-6 rounded-t-md sm:rounded-sm shadow-2xl xl:shadow-xs w-full sm:max-w-lg xl:max-w-none max-h-[90vh] xl:max-h-none overflow-y-auto xl:overflow-visible xl:sticky xl:top-24 relative">
+            <button
+              type="button"
+              @click="isMobileFormOpen = false"
+              class="xl:hidden absolute top-4 right-4 p-1 text-ink-muted hover:text-ink cursor-pointer"
+              title="Tutup form"
+            >
+              <X class="w-5 h-5" />
+            </button>
+            <div class="mb-4 pr-8 xl:pr-0">
             <div class="text-[11px] font-semibold text-ink-muted tracking-wider uppercase mb-1">
               LAPORKAN SEKARANG
             </div>
@@ -525,21 +570,33 @@ function handleItemReported(postId: string) {
               </p>
             </div>
 
-            <!-- WebP Image Upload Section (SRS 1.3.3 & NFR-001) -->
+            <!-- WebP Image Upload & 1:1 Crop Section (SRS 1.3.3 & NFR-001) -->
             <div>
-              <label class="block font-semibold text-ink mb-1">Foto Barang (Opsional)</label>
-              <div v-if="imagePreview" class="relative w-full h-36 bg-canvas border border-border rounded-sm overflow-hidden mb-2">
-                <img :src="imagePreview" alt="Preview WebP" class="w-full h-full object-cover" />
-                <button
-                  type="button"
-                  @click="removeImage"
-                  class="absolute top-2 right-2 p-1 bg-black/70 text-white rounded-full hover:bg-black transition-colors"
-                  title="Hapus foto"
-                >
-                  <X class="w-3.5 h-3.5" />
-                </button>
+              <label class="block font-semibold text-ink mb-1">Foto Barang 1:1 (Opsional)</label>
+              <div v-if="imagePreview" class="relative w-full max-w-[220px] mx-auto aspect-square bg-canvas border border-border rounded-sm overflow-hidden mb-2">
+                <img :src="imagePreview" alt="Preview WebP 1:1" class="w-full h-full object-cover" />
+                <div class="absolute top-2 right-2 flex items-center gap-1.5">
+                  <button
+                    v-if="rawImageFile"
+                    type="button"
+                    @click="handleOpenRecrop"
+                    class="px-2 py-1 bg-black/75 hover:bg-black text-white text-[10px] font-semibold rounded-xs flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Atur ulang posisi crop 1:1"
+                  >
+                    <Crop class="w-3 h-3" />
+                    <span>Crop</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="removeImage"
+                    class="p-1 bg-black/75 text-white rounded-full hover:bg-black transition-colors cursor-pointer"
+                    title="Hapus foto"
+                  >
+                    <X class="w-3.5 h-3.5" />
+                  </button>
+                </div>
                 <div v-if="imageCompressionInfo" class="absolute bottom-2 left-2 px-2 py-0.5 bg-emerald-700 text-white text-[10px] font-bold rounded-xs shadow-xs">
-                  ✓ WebP • {{ imageCompressionInfo.compressedKb }} KB (Hemat {{ imageCompressionInfo.reduction }}%)
+                  ✓ 1:1 WebP • {{ imageCompressionInfo.compressedKb }} KB
                 </div>
               </div>
 
@@ -552,12 +609,11 @@ function handleItemReported(postId: string) {
                     @change="handleFileSelect"
                   />
                   <div class="flex flex-col items-center gap-1 text-ink-muted">
-                    <Loader2 v-if="isCompressing" class="w-4 h-4 animate-spin text-primary" />
-                    <ImageIcon v-else class="w-4 h-4 text-ink-muted" />
+                    <ImageIcon class="w-4 h-4 text-ink-muted" />
                     <span class="text-[11px] font-medium text-ink">
-                      {{ isCompressing ? 'Mengompresi ke WebP...' : 'Pilih Foto Barang' }}
+                      Pilih Foto Barang
                     </span>
-                    <span class="text-[10px] text-ink-muted">Otomatis WebP ≤100 KB</span>
+                    <span class="text-[10px] text-ink-muted">Bisa di-crop 1:1 · otomatis WebP ≤100 KB</span>
                   </div>
                 </label>
               </div>
@@ -587,6 +643,7 @@ function handleItemReported(postId: string) {
               </span>
             </button>
           </form>
+          </div>
         </div>
       </div>
     </div>
@@ -599,6 +656,16 @@ function handleItemReported(postId: string) {
       category-label="Laporan Lost & Found"
       @close="isReportModalOpen = false"
       @reported="handleItemReported"
+    />
+
+    <!-- MODAL CROP FOTO 1:1 -->
+    <ImageCropperModal
+      :open="isCropModalOpen"
+      :file="rawImageFile"
+      :output-size="800"
+      :target-max-kb="100"
+      @close="isCropModalOpen = false"
+      @cropped="handleCropConfirm"
     />
   </div>
 </template>

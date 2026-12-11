@@ -737,7 +737,7 @@ function formatTime(isoStr: string) {
     </aside>
 
     <!-- Main Content Area -->
-    <div class="flex-1 min-w-0 space-y-6">
+    <div class="flex-1 min-w-0 w-full space-y-6">
       <!-- Header Section -->
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -1036,11 +1036,11 @@ function formatTime(isoStr: string) {
               </div>
 
               <!-- Author & Time -->
-              <div class="flex items-center gap-3 text-[11px] text-ink-muted">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink-muted">
                 <span class="font-mono">{{ formatTime(post.created_at) }}</span>
-                <span class="text-border">|</span>
-                <div class="flex items-center gap-1.5">
-                  <span class="font-medium text-ink">{{ post.author_email || 'student@menfessinaja.ac.id' }}</span>
+                <span class="hidden sm:inline text-border">|</span>
+                <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span class="font-medium text-ink break-all">{{ post.author_email || 'student@menfessinaja.ac.id' }}</span>
                   <span
                     class="px-1.5 py-0.2 rounded-xs text-[10px] font-bold uppercase"
                     :class="[
@@ -1192,31 +1192,31 @@ function formatTime(isoStr: string) {
       <!-- ================================================================= -->
       <div v-else-if="activeSection === 'queue'" class="space-y-4">
         <!-- Filter Tabs Kategori Antrean -->
-        <div class="flex items-center gap-6 border-b border-border pb-2.5 text-xs font-medium">
+        <div class="flex items-center gap-4 sm:gap-6 border-b border-border pb-2.5 text-xs font-medium overflow-x-auto whitespace-nowrap">
           <button
             @click="activeCategoryFilter = 'semua'"
-            class="pb-1 transition-colors"
+            class="pb-1 transition-colors shrink-0"
             :class="activeCategoryFilter === 'semua' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Semua Antrean ({{ flaggedPosts.length }})
           </button>
           <button
             @click="activeCategoryFilter = 'menfess'"
-            class="pb-1 transition-colors"
+            class="pb-1 transition-colors shrink-0"
             :class="activeCategoryFilter === 'menfess' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Menfess ({{ queueCounts.menfess }})
           </button>
           <button
             @click="activeCategoryFilter = 'marketplace'"
-            class="pb-1 transition-colors"
+            class="pb-1 transition-colors shrink-0"
             :class="activeCategoryFilter === 'marketplace' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Marketplace ({{ queueCounts.marketplace }})
           </button>
           <button
             @click="activeCategoryFilter = 'lost_found'"
-            class="pb-1 transition-colors"
+            class="pb-1 transition-colors shrink-0"
             :class="activeCategoryFilter === 'lost_found' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Lost & Found ({{ queueCounts.lost_found }})
@@ -1248,9 +1248,9 @@ function formatTime(isoStr: string) {
               <span>Evaluasi Moderasi AI NLP</span>
             </div>
 
-            <!-- Table Container -->
+            <!-- Table Container (Kartu tumpuk di mobile, Grid 12-kolom di sm >= 640px) -->
             <div class="bg-surface border border-border rounded-sm overflow-hidden text-xs">
-              <div class="grid grid-cols-12 gap-2 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
+              <div class="hidden sm:grid sm:grid-cols-12 gap-2 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
                 <div class="col-span-6">KIRIMAN</div>
                 <div class="col-span-3">INDIKASI</div>
                 <div class="col-span-2 text-right">SKOR AI</div>
@@ -1262,33 +1262,41 @@ function formatTime(isoStr: string) {
                   v-for="item in filteredFlaggedPosts"
                   :key="item.id"
                   @click="selectPost(item)"
-                  class="grid grid-cols-12 gap-2 p-3.5 hover:bg-canvas/50 transition-colors cursor-pointer items-center"
+                  class="flex flex-col sm:grid sm:grid-cols-12 gap-1.5 sm:gap-2 p-3.5 hover:bg-canvas/50 transition-colors cursor-pointer sm:items-center"
                   :class="{ 'bg-primary-soft/50 font-medium': selectedPost?.id === item.id }"
                 >
-                  <div class="col-span-6">
-                    <div class="text-[10px] text-ink-muted leading-tight mb-0.5">
-                      {{ item.id.slice(0, 8) }} / {{ item.kategori }}
+                  <div class="sm:col-span-6 min-w-0">
+                    <div class="flex items-center justify-between gap-2 text-[10px] text-ink-muted leading-tight mb-0.5">
+                      <span>{{ item.id.slice(0, 8) }} / {{ item.kategori }}</span>
+                      <span class="sm:hidden font-mono">
+                        {{ new Date(item.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) }} WIB
+                      </span>
                     </div>
                     <div v-if="item.extra_meta?.judul" class="font-bold text-ink text-xs line-clamp-1">
                       {{ item.extra_meta.judul }}
                     </div>
                     <div
-                      class="text-xs line-clamp-1"
+                      class="text-xs line-clamp-2 sm:line-clamp-1 break-words"
                       :class="item.extra_meta?.judul ? 'text-ink-muted text-[11px]' : 'font-bold text-ink'"
                     >
                       “{{ item.teks_konten }}”
                     </div>
                   </div>
 
-                  <div class="col-span-3 font-medium text-xs text-badge-lostText truncate">
-                    {{ (item.extra_meta?.moderation_flags as string[])?.join(', ') || 'Mencurigakan' }}
+                  <div class="sm:col-span-3 flex items-center justify-between sm:block gap-2 pt-1 sm:pt-0 border-t sm:border-t-0 border-border/50">
+                    <span class="font-medium text-[11px] sm:text-xs text-badge-lostText truncate">
+                      {{ (item.extra_meta?.moderation_flags as string[])?.join(', ') || 'Mencurigakan' }}
+                    </span>
+                    <span class="sm:hidden font-bold text-xs text-badge-lostText shrink-0">
+                      AI {{ Math.round((item.ai_score || 0) * 100) }}%
+                    </span>
                   </div>
 
-                  <div class="col-span-2 text-right font-bold text-xs text-badge-lostText">
+                  <div class="hidden sm:block sm:col-span-2 text-right font-bold text-xs text-badge-lostText">
                     {{ Math.round((item.ai_score || 0) * 100) }}%
                   </div>
 
-                  <div class="col-span-1 text-right text-[11px] text-ink-muted font-mono">
+                  <div class="hidden sm:block sm:col-span-1 text-right text-[11px] text-ink-muted font-mono">
                     {{ new Date(item.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) }}
                   </div>
                 </div>
@@ -1311,7 +1319,7 @@ function formatTime(isoStr: string) {
 
             <div class="text-[11px] text-ink-muted space-y-0.5 pb-2 border-b border-border">
               <div>Kategori: <strong>{{ selectedPost.kategori }}</strong> · {{ formatTime(selectedPost.created_at) }}</div>
-              <div>User ID internal: <code class="font-mono text-[10px]">{{ selectedPost.user_id }}</code></div>
+              <div class="break-all">User ID internal: <code class="font-mono text-[10px]">{{ selectedPost.user_id }}</code></div>
             </div>
 
             <!-- Redacted / Flagged Text Box -->
@@ -1346,12 +1354,12 @@ function formatTime(isoStr: string) {
                 </span>
               </div>
 
-              <!-- Preview Foto Jika Ada -->
-              <div v-if="selectedPost.media_url" class="pt-2 space-y-1">
+              <!-- Preview Foto Jika Ada (Kotak 1:1 proporsional) -->
+              <div v-if="selectedPost.media_url" class="pt-2 space-y-1.5">
                 <img
                   :src="selectedPost.media_url"
                   alt="Lampiran media kiriman"
-                  class="w-full max-h-48 object-cover rounded-xs border border-border bg-surface"
+                  class="w-full max-w-[260px] aspect-square object-cover rounded-xs border border-border bg-surface"
                 />
                 <a
                   :href="selectedPost.media_url"
@@ -1438,7 +1446,7 @@ function formatTime(isoStr: string) {
               </div>
 
               <!-- Extra Actions: Flag, Ban, Hapus Langsung -->
-              <div class="flex items-center gap-2 pt-1">
+              <div class="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   @click="handleFlagUser(selectedPost.user_id, selectedPost.author_email)"
                   :disabled="isProcessing"
@@ -1481,7 +1489,7 @@ function formatTime(isoStr: string) {
       <div v-else-if="activeSection === 'users'" class="space-y-4">
         <!-- Filter Status Pengguna -->
         <div class="flex items-center justify-between border-b border-border pb-3">
-          <div class="flex items-center gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
             <span class="text-ink-muted font-semibold mr-1">Status Pengguna:</span>
             <button
               v-for="st in ['semua', 'active', 'suspended', 'banned']"
@@ -1523,9 +1531,9 @@ function formatTime(isoStr: string) {
           <p>Coba gunakan kata kunci pencarian email yang lain.</p>
         </div>
 
-        <!-- Users Table -->
+        <!-- Users Table (Kartu responsif di mobile, Grid 12-kolom di md >= 768px) -->
         <div v-else class="bg-surface border border-border rounded-sm overflow-hidden text-xs">
-          <div class="grid grid-cols-12 gap-2 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
+          <div class="hidden md:grid md:grid-cols-12 gap-2 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
             <div class="col-span-4">EMAIL PENGGUNA</div>
             <div class="col-span-2">PERAN</div>
             <div class="col-span-2">STATUS</div>
@@ -1537,15 +1545,15 @@ function formatTime(isoStr: string) {
             <div
               v-for="user in usersList"
               :key="user.id"
-              class="grid grid-cols-12 gap-2 p-3.5 items-center hover:bg-canvas/40 transition-colors"
+              class="flex flex-col md:grid md:grid-cols-12 gap-2 md:gap-2 p-3.5 md:items-center hover:bg-canvas/40 transition-colors"
             >
               <!-- Email & ID -->
-              <div class="col-span-4">
-                <div class="font-bold text-ink text-xs flex items-center gap-1.5">
-                  <span>{{ user.email }}</span>
+              <div class="md:col-span-4 min-w-0">
+                <div class="font-bold text-ink text-xs flex flex-wrap items-center gap-1.5">
+                  <span class="break-all">{{ user.email }}</span>
                   <span
                     v-if="user.role === 'admin'"
-                    class="px-1.5 py-0.2 bg-primary-soft text-primary font-bold text-[9px] rounded-xs uppercase"
+                    class="px-1.5 py-0.2 bg-primary-soft text-primary font-bold text-[9px] rounded-xs uppercase shrink-0"
                   >
                     Admin
                   </span>
@@ -1553,40 +1561,43 @@ function formatTime(isoStr: string) {
                 <div class="text-[10px] font-mono text-ink-muted">ID: {{ user.id.slice(0, 13) }}...</div>
               </div>
 
-              <!-- Role -->
-              <div class="col-span-2">
-                <span class="capitalize text-ink font-medium">{{ user.role }}</span>
-              </div>
+              <!-- Role, Status & Terdaftar -->
+              <div class="flex flex-wrap items-center gap-2 md:contents">
+                <!-- Role -->
+                <div class="md:col-span-2">
+                  <span class="capitalize text-ink font-medium">{{ user.role }}</span>
+                </div>
 
-              <!-- Status -->
-              <div class="col-span-2">
-                <span
-                  class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
-                  :class="[
-                    user.status === 'active'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : user.status === 'suspended'
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-red-100 text-red-800'
-                  ]"
-                >
-                  {{
-                    user.status === 'active'
-                      ? '✓ Aktif'
-                      : user.status === 'suspended'
-                      ? '⚠ Flagged'
-                      : '✕ Banned'
-                  }}
-                </span>
-              </div>
+                <!-- Status -->
+                <div class="md:col-span-2">
+                  <span
+                    class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
+                    :class="[
+                      user.status === 'active'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : user.status === 'suspended'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-red-100 text-red-800'
+                    ]"
+                  >
+                    {{
+                      user.status === 'active'
+                        ? '✓ Aktif'
+                        : user.status === 'suspended'
+                        ? '⚠ Flagged'
+                        : '✕ Banned'
+                    }}
+                  </span>
+                </div>
 
-              <!-- Terdaftar -->
-              <div class="col-span-2 text-[11px] text-ink-muted font-mono">
-                {{ formatTime(user.created_at) }}
+                <!-- Terdaftar -->
+                <div class="md:col-span-2 text-[11px] text-ink-muted font-mono">
+                  {{ formatTime(user.created_at) }}
+                </div>
               </div>
 
               <!-- Actions -->
-              <div class="col-span-2 flex items-center justify-end gap-1.5">
+              <div class="md:col-span-2 flex flex-wrap items-center justify-start md:justify-end gap-1.5 pt-1 md:pt-0">
                 <span v-if="user.role === 'admin'" class="text-[10px] text-ink-muted italic">
                   Akun Admin
                 </span>
@@ -1654,16 +1665,16 @@ function formatTime(isoStr: string) {
           <div
             v-for="log in auditLogs"
             :key="log.id"
-            class="p-3.5 flex items-center justify-between gap-3"
+            class="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3"
           >
-            <div class="flex items-center gap-3">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
               <span class="font-mono text-ink-muted text-[11px] shrink-0">
                 {{ formatTime(log.created_at) }}
               </span>
-              <div>
-                <div class="font-semibold text-ink text-xs flex items-center gap-2">
+              <div class="min-w-0">
+                <div class="font-semibold text-ink text-xs flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <span
-                    class="px-1.5 py-0.2 rounded-xs text-[10px] font-bold uppercase"
+                    class="px-1.5 py-0.2 rounded-xs text-[10px] font-bold uppercase shrink-0"
                     :class="
                       log.keputusan === 'approve'
                         ? 'bg-emerald-100 text-emerald-800'
@@ -1680,9 +1691,9 @@ function formatTime(isoStr: string) {
                         : 'Ditolak / Sanksi'
                     }}
                   </span>
-                  <span>{{ log.post_snippet ? `“${log.post_snippet}...”` : log.post_id || '-' }}</span>
+                  <span class="break-words">{{ log.post_snippet ? `“${log.post_snippet}...”` : log.post_id || '-' }}</span>
                 </div>
-                <div class="text-[10px] text-ink-muted mt-0.5">
+                <div class="text-[10px] text-ink-muted mt-0.5 break-words">
                   {{ log.keputusan === 'flagged_ai' ? 'Sistem:' : 'Admin:' }} <strong>{{ log.admin_email }}</strong> · Catatan: {{ log.alasan }}
                 </div>
               </div>
@@ -1817,120 +1828,119 @@ function formatTime(isoStr: string) {
           </p>
         </div>
 
-        <div v-else class="bg-surface border border-border rounded-sm overflow-x-auto text-xs">
-          <div class="min-w-[720px]">
-            <div class="grid grid-cols-12 gap-3 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
-              <div class="col-span-4">ORDER ID & PEMBAYAR</div>
-              <div class="col-span-3">FITUR & KIRIMAN</div>
-              <div class="col-span-2 text-right">NOMINAL</div>
-              <div class="col-span-3 text-right">STATUS & WAKTU</div>
-            </div>
+        <!-- Daftar Transaksi QRIS: kartu responsif di mobile, Grid 12-kolom di md >= 768px -->
+        <div v-else class="bg-surface border border-border rounded-sm overflow-hidden text-xs">
+          <div class="hidden md:grid md:grid-cols-12 gap-3 p-3 bg-canvas/60 border-b border-border font-bold text-ink-muted text-[11px] uppercase tracking-wider">
+            <div class="col-span-4">ORDER ID & PEMBAYAR</div>
+            <div class="col-span-3">FITUR & KIRIMAN</div>
+            <div class="col-span-2 text-right">NOMINAL</div>
+            <div class="col-span-3 text-right">STATUS & WAKTU</div>
+          </div>
 
-            <div class="divide-y divide-border">
-              <div
-                v-for="txn in filteredTransactions"
-                :key="txn.id || txn.midtrans_order_id"
-                class="grid grid-cols-12 gap-3 p-3.5 items-center hover:bg-canvas/40 transition-colors"
-              >
-                <!-- Kolom 1: Order ID & Pembayar -->
-                <div class="col-span-4 min-w-0">
-                  <div class="font-mono font-bold text-ink text-[11px] truncate" :title="txn.midtrans_order_id">
-                    {{ txn.midtrans_order_id }}
-                  </div>
-                  <div class="text-[11px] text-ink-muted truncate mt-0.5">
-                    {{ txn.user_email || `User ${String(txn.user_id || '').slice(0, 8)}...` }}
-                  </div>
-                  <div class="text-[10px] text-ink-muted/80 uppercase font-mono mt-0.5">
-                    Metode: {{ txn.payment_type === 'qris_simulated' ? 'QRIS (Simulasi)' : (txn.payment_type || 'QRIS').toUpperCase() }}
-                  </div>
+          <div class="divide-y divide-border">
+            <div
+              v-for="txn in filteredTransactions"
+              :key="txn.id || txn.midtrans_order_id"
+              class="flex flex-col md:grid md:grid-cols-12 gap-2.5 md:gap-3 p-3.5 md:items-center hover:bg-canvas/40 transition-colors"
+            >
+              <!-- Kolom 1: Order ID & Pembayar -->
+              <div class="md:col-span-4 min-w-0">
+                <div class="font-mono font-bold text-ink text-[11px] break-all" :title="txn.midtrans_order_id">
+                  {{ txn.midtrans_order_id }}
+                </div>
+                <div class="text-[11px] text-ink-muted truncate mt-0.5">
+                  {{ txn.user_email || `User ${String(txn.user_id || '').slice(0, 8)}...` }}
+                </div>
+                <div class="text-[10px] text-ink-muted/80 uppercase font-mono mt-0.5">
+                  Metode: {{ txn.payment_type === 'qris_simulated' ? 'QRIS (Simulasi)' : (txn.payment_type || 'QRIS').toUpperCase() }}
+                </div>
+              </div>
+
+              <!-- Kolom 2: Fitur & Cuplikan Kiriman -->
+              <div class="md:col-span-3 min-w-0">
+                <div class="flex items-center gap-1.5 mb-0.5">
+                  <span
+                    v-if="getTxnFeatureType(txn) === 'boost_listing'"
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-emerald-100 text-emerald-900 font-bold text-[10px] rounded-xs"
+                  >
+                    <ShoppingBag class="w-2.5 h-2.5" />
+                    <span>Boost {{ txn.boost_duration_days ? `${txn.boost_duration_days} Hari` : 'Marketplace' }}</span>
+                  </span>
+                  <span
+                    v-else
+                    class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-primary-soft text-primary font-bold text-[10px] rounded-xs"
+                  >
+                    <Sparkles class="w-2.5 h-2.5" />
+                    <span>Superchat 24 Jam</span>
+                  </span>
+                </div>
+                <div v-if="txn.post_snippet" class="text-[11px] text-ink line-clamp-1" :title="txn.post_snippet">
+                  “{{ txn.post_snippet }}”
+                </div>
+                <div class="text-[10px] text-ink-muted font-mono">
+                  Post ID: {{ txn.post_id ? `${txn.post_id.slice(0, 8)}...` : '-' }}
+                </div>
+              </div>
+
+              <!-- Kolom 3: Nominal -->
+              <div class="md:col-span-2 text-left md:text-right font-bold text-ink text-sm">
+                {{ formatRupiah(Number(txn.gross_amount)) }}
+              </div>
+
+              <!-- Kolom 4: Status, Waktu, & Tombol Sinkronisasi bila Pending -->
+              <div class="md:col-span-3 flex flex-col items-start md:items-end gap-1">
+                <div class="flex items-center gap-1.5">
+                  <span
+                    class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
+                    :class="[
+                      txn.status_pembayaran === 'settlement'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : txn.status_pembayaran === 'pending'
+                        ? 'bg-amber-100 text-amber-900'
+                        : 'bg-red-100 text-red-800'
+                    ]"
+                  >
+                    {{
+                      txn.status_pembayaran === 'settlement'
+                        ? '✓ Lunas'
+                        : txn.status_pembayaran === 'pending'
+                        ? '⏳ Pending'
+                        : txn.status_pembayaran === 'expire'
+                        ? 'Kedaluwarsa'
+                        : 'Dibatalkan'
+                    }}
+                  </span>
                 </div>
 
-                <!-- Kolom 2: Fitur & Cuplikan Kiriman -->
-                <div class="col-span-3 min-w-0">
-                  <div class="flex items-center gap-1.5 mb-0.5">
-                    <span
-                      v-if="getTxnFeatureType(txn) === 'boost_listing'"
-                      class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-emerald-100 text-emerald-900 font-bold text-[10px] rounded-xs"
-                    >
-                      <ShoppingBag class="w-2.5 h-2.5" />
-                      <span>Boost {{ txn.boost_duration_days ? `${txn.boost_duration_days} Hari` : 'Marketplace' }}</span>
-                    </span>
-                    <span
-                      v-else
-                      class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-primary-soft text-primary font-bold text-[10px] rounded-xs"
-                    >
-                      <Sparkles class="w-2.5 h-2.5" />
-                      <span>Superchat 24 Jam</span>
-                    </span>
-                  </div>
-                  <div v-if="txn.post_snippet" class="text-[11px] text-ink line-clamp-1" :title="txn.post_snippet">
-                    “{{ txn.post_snippet }}”
-                  </div>
-                  <div class="text-[10px] text-ink-muted font-mono">
-                    Post ID: {{ txn.post_id ? `${txn.post_id.slice(0, 8)}...` : '-' }}
-                  </div>
+                <div class="text-[10px] text-ink-muted font-mono">
+                  {{ formatTime(txn.created_at) }}
                 </div>
 
-                <!-- Kolom 3: Nominal -->
-                <div class="col-span-2 text-right font-bold text-ink text-xs sm:text-sm">
-                  {{ formatRupiah(Number(txn.gross_amount)) }}
-                </div>
-
-                <!-- Kolom 4: Status, Waktu, & Tombol Sinkronisasi bila Pending -->
-                <div class="col-span-3 flex flex-col items-end gap-1">
-                  <div class="flex items-center gap-1.5">
-                    <span
-                      class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
-                      :class="[
-                        txn.status_pembayaran === 'settlement'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : txn.status_pembayaran === 'pending'
-                          ? 'bg-amber-100 text-amber-900'
-                          : 'bg-red-100 text-red-800'
-                      ]"
-                    >
-                      {{
-                        txn.status_pembayaran === 'settlement'
-                          ? '✓ Lunas'
-                          : txn.status_pembayaran === 'pending'
-                          ? '⏳ Pending'
-                          : txn.status_pembayaran === 'expire'
-                          ? 'Kedaluwarsa'
-                          : 'Dibatalkan'
-                      }}
-                    </span>
-                  </div>
-
-                  <div class="text-[10px] text-ink-muted font-mono">
-                    {{ formatTime(txn.created_at) }}
-                  </div>
-
-                  <!-- Tombol aksi cepat khusus transaksi pending -->
-                  <div v-if="txn.status_pembayaran === 'pending'" class="flex items-center gap-1 mt-0.5">
-                    <button
-                      type="button"
-                      @click="handleSyncTransaction(txn.midtrans_order_id)"
-                      :disabled="syncingOrderId === txn.midtrans_order_id"
-                      class="px-2 py-0.5 bg-surface border border-border hover:bg-surface-muted text-ink text-[10px] font-semibold rounded-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      title="Cek status terbaru ke Midtrans"
-                    >
-                      <RefreshCw
-                        class="w-2.5 h-2.5"
-                        :class="{ 'animate-spin': syncingOrderId === txn.midtrans_order_id }"
-                      />
-                      <span>Cek Status</span>
-                    </button>
-                    <button
-                      type="button"
-                      @click="handleApproveTransactionManual(txn.midtrans_order_id)"
-                      :disabled="syncingOrderId === txn.midtrans_order_id"
-                      class="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold rounded-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      title="Verifikasi lunas & aktifkan boost"
-                    >
-                      <Zap class="w-2.5 h-2.5" />
-                      <span>Setujui</span>
-                    </button>
-                  </div>
+                <!-- Tombol aksi cepat khusus transaksi pending -->
+                <div v-if="txn.status_pembayaran === 'pending'" class="flex flex-wrap items-center gap-1 mt-0.5">
+                  <button
+                    type="button"
+                    @click="handleSyncTransaction(txn.midtrans_order_id)"
+                    :disabled="syncingOrderId === txn.midtrans_order_id"
+                    class="px-2 py-0.5 bg-surface border border-border hover:bg-surface-muted text-ink text-[10px] font-semibold rounded-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Cek status terbaru ke Midtrans"
+                  >
+                    <RefreshCw
+                      class="w-2.5 h-2.5"
+                      :class="{ 'animate-spin': syncingOrderId === txn.midtrans_order_id }"
+                    />
+                    <span>Cek Status</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="handleApproveTransactionManual(txn.midtrans_order_id)"
+                    :disabled="syncingOrderId === txn.midtrans_order_id"
+                    class="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-semibold rounded-xs transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Verifikasi lunas & aktifkan boost"
+                  >
+                    <Zap class="w-2.5 h-2.5" />
+                    <span>Setujui</span>
+                  </button>
                 </div>
               </div>
             </div>
