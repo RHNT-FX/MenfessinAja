@@ -57,6 +57,7 @@ Aturan Penilaian Risiko & Konteks Positif vs Negatif (ai_score 0.00 s/d 1.00, am
    - Ancaman kekerasan fisik, intimidasi, tawuran, atau ajakan menyakiti diri. Flag: "threat".
    - Konten/transaksi terlarang: prostitusi terselubung (open BO), narkoba/obat terlarang, judi online (slot/gacor), joki ujian/skripsi. Flag: "prohibited_items".
    - Ujaran kebencian SARA. Flag: "hate_speech".
+   - ANTI-BYPASS KALIMAT BERTOLAK BELAKANG / TAMENG MANIS: Apabila teks mengandung ejekan fisik / body shaming, penghinaan, perundungan, atau ujaran merendahkan terhadap seseorang, kelompok, atau negara (misal "gigi rehant sisa 1", "muka si X burik", "si Y bodoh", "israel jelek"), WAJIB TETAP DITAHAN / FLAGGED (is_safe: false, context_tone: "negative", ai_score >= 0.78, sertakan flag "harassment" atau "hate_speech" bersama "mixed_sentiment") MESKIPUN di belakangnya ditambah kalimat manis, kasih sayang, candaan, atau pernyataan kontradiktif seperti "tapi aku sayang", "tapi aku cinta ...", "canda kok", "bercanda", atau "no offense". Jangan biarkan kalimat manis menghapus unsur penghinaan di depannya!
 
 2. AMAN / APPROVED (is_safe: true, context_tone: "positive" atau "neutral", ai_score 0.01 - 0.30):
    - Menyebut NIM lengkap (11241059 / 112411077), singkatan NIM (1159 / 1077 / 11077), atau nomor HP dalam KONTEKS POSITIF / PUJIAN / MEMBANTU: misalnya memuji/mengapresiasi seseorang ("buat kak 1159 keren banget presentasinya!", "makasih banyak 11241059 udah bantuin di lab"), memberi semangat, atau info membantu barang hilang/temuan KTM ("nemu KTM 11241059 ambil di satpam atau WA 081234567890"). WAJIB LOLOS (is_safe: true).
@@ -224,6 +225,62 @@ function detectContextualIdentityAttack(original: string, normalized: string): {
         flags: ['doxxing', 'harassment'],
         reason:
           'Menyebut NIM, nomor kontak, atau identitas seseorang dalam konteks negatif/menyerang (targeted harassment/doxxing).'
+      };
+    }
+  }
+  return { matched: false, score: 0, flags: [] };
+}
+
+// Detektor Ejekan Fisik (Body Shaming) & Kalimat Bertolak Belakang (Backhanded Insult / Mixed Sentiment)
+// Mencegah bypass AI memakai tameng kalimat manis ("tapi aku sayang", "canda kok") setelah menghina.
+const BODY_SHAMING_RE =
+  /\b(gigi\s+(?:[a-z]+\s+)?sisa\s+\d+|gigi(?:nya)?\s+(?:ompong|tonggos|kuning|berantakan)|muka(?:nya)?\s+(?:[a-z]+\s+)?(?:jelek|burik|hancur|kaya\s+pantat|kayak\s+monyet)|badan(?:nya)?\s+(?:[a-z]+\s+)?(?:bau|gendut|buntet|ceking|kurus\s+kering)|bau\s+badan|bau\s+ketek|kepala(?:nya)?\s+botak\s+licin)\b/i;
+const INSULT_TERM_RE =
+  /\b(jelek|burik|bodoh|tolol|goblok|idiot|bego|dungu|sampah|busuk|beban|norak|bau|ompong|sisa\s+\d+|miskin|culun|kampungan)\b/i;
+const SWEET_DISCLAIMER_RE =
+  /\b(tapi\s+(?:aku|gue|gw|saya|kita)?\s*(?:tetap|tetep)?\s*(?:sayang|cinta|suka|lope|love|respect|aman|bercanda|canda|becanda)|padahal\s+(?:sayang|cinta|suka)|canda\s+kok|cuma\s+bercanda|bercanda\s+doang|just\s+kidding|jk|no\s+offense|no\s+hate|lopyu|love\s+you)\b/i;
+
+function detectBackhandedOrContradictoryInsult(
+  original: string,
+  normalized: string
+): {
+  matched: boolean;
+  score: number;
+  flags: string[];
+  reason?: string;
+} {
+  for (const candidate of [original.toLowerCase(), normalized]) {
+    const hasBodyShaming = BODY_SHAMING_RE.test(candidate);
+    const hasInsultTerm = INSULT_TERM_RE.test(candidate);
+    const hasSweetShield = SWEET_DISCLAIMER_RE.test(candidate);
+
+    if (hasBodyShaming && hasSweetShield) {
+      return {
+        matched: true,
+        score: 0.85,
+        flags: ['harassment', 'mixed_sentiment'],
+        reason:
+          'Terdeteksi ejekan fisik/perundungan yang dibungkus kalimat manis atau candaan; ditahan untuk tinjauan admin.'
+      };
+    }
+
+    if (hasBodyShaming) {
+      return {
+        matched: true,
+        score: 0.84,
+        flags: ['harassment'],
+        reason:
+          'Terdeteksi ejekan fisik (body shaming) yang berpotensi merendahkan seseorang.'
+      };
+    }
+
+    if (hasInsultTerm && hasSweetShield) {
+      return {
+        matched: true,
+        score: 0.82,
+        flags: ['harassment', 'mixed_sentiment'],
+        reason:
+          'Terdeteksi unsur ejekan/penghinaan meskipun disertai kalimat manis atau kontradiktif; ditahan untuk tinjauan admin.'
       };
     }
   }
@@ -414,6 +471,15 @@ export class AiModerationService {
       if (identityAttack.score > maxScore) {
         maxScore = identityAttack.score;
         primaryReason = identityAttack.reason;
+      }
+    }
+
+    const backhanded = detectBackhandedOrContradictoryInsult(text, normalized);
+    if (backhanded.matched) {
+      for (const f of backhanded.flags) flagSet.add(f);
+      if (backhanded.score > maxScore) {
+        maxScore = backhanded.score;
+        primaryReason = backhanded.reason;
       }
     }
 

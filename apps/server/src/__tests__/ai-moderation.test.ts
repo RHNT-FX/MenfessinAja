@@ -121,4 +121,22 @@ describe('Sprint 2 & Contextual AI NLP Moderation Tests (FR-003 & SDD 4.3)', () 
     expect(result.aiScore).toBeGreaterThanOrEqual(0.70);
     expect(result.flags).toContain('doxxing');
   });
+
+  it('menandai (flagged) ejekan fisik langsung maupun kalimat bertolak belakang / tameng manis', async () => {
+    const directBodyShaming = await AiModerationService.evaluateText('gigi rehant sisa 1');
+    expect(directBodyShaming.isSafe).toBe(false);
+    expect(directBodyShaming.status).toBe('flagged');
+    expect(directBodyShaming.flags).toContain('harassment');
+
+    const maskedWithLove = await AiModerationService.evaluateText('gigi rehant sisa 1, tapi aku sayang');
+    expect(maskedWithLove.isSafe).toBe(false);
+    expect(maskedWithLove.status).toBe('flagged');
+    expect(maskedWithLove.flags).toContain('harassment');
+    expect(maskedWithLove.flags).toContain('mixed_sentiment');
+
+    const contradictoryStatement = await AiModerationService.evaluateText('israel jelek, tapi aku cinta israel');
+    expect(contradictoryStatement.isSafe).toBe(false);
+    expect(contradictoryStatement.status).toBe('flagged');
+    expect(contradictoryStatement.flags).toContain('mixed_sentiment');
+  });
 });
