@@ -1,4 +1,10 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN MASUK & LUPA KATA SANDI (LoginView.vue)
+// - Layout responsif 2 kolom (lg:grid-cols-12): filosofi anonim (5 kolom) & form auth (7 kolom).
+// - Kotak kutipan menggunakan border-l-4 border-primary (garis aksen kiri 4px solid #284DB0).
+// - Mendukung 2 mode interaktif: Masuk akun + Reset kata sandi 2 tahap via kode OTP 6 digit Resend.
+// =====================================================================
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import {

@@ -1,13 +1,19 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN LOST & FOUND (LostFoundView.vue)
+// - Papan informasi barang hilang dan ditemukan berbasis Grid 12-kolom (xl:grid-cols-12).
+// - Kiri (7 kolom): daftar kartu laporan (LostFoundCard.vue) dengan filter status & pencarian.
+// - Kanan (5 kolom, sticky top-24): form laporan baru wajib No WA + Turnstile + kompresi WebP.
+// - Klik tombol aksi ('Saya menemukan ini ↗' / 'Saya kehilangan ini ↗') langsung ke chat WhatsApp.
+// =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import LostFoundCard from '@/components/lost-found/LostFoundCard.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import {
-  Flag,
   Image as ImageIcon,
-  ImageOff,
   Loader2,
   Search,
   X
@@ -391,113 +397,18 @@ function handleItemReported(postId: string) {
             <p>Jika kamu kehilangan atau menemukan barang di area kampus, buat laporan di form sebelah kanan.</p>
           </div>
 
-          <!-- Report Cards List -->
-          <article
+          <!-- Daftar Kartu Laporan menggunakan komponen LostFoundCard -->
+          <LostFoundCard
             v-for="item in filteredReports"
             :key="item.id"
-            class="bg-surface border border-border p-4 rounded-sm flex flex-col sm:flex-row gap-4 hover:border-ink/40 transition-colors"
-          >
-            <!-- Thumbnail Image -->
-            <div class="w-full sm:w-36 h-36 shrink-0 bg-surface-muted border border-border/60 rounded-xs overflow-hidden">
-              <img
-                v-if="item.image"
-                :src="item.image"
-                :alt="item.title"
-                @error="item.image = ''"
-                class="w-full h-full object-cover"
-              />
-              <div
-                v-else
-                class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none"
-              >
-                <ImageOff class="w-6 h-6 opacity-55 mb-1" />
-                <span class="text-[10px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
-                <span class="text-[9px] opacity-60">Tidak ada foto</span>
-              </div>
-            </div>
-
-            <!-- Content -->
-            <div class="flex-1 flex flex-col justify-between">
-              <div>
-                <div class="mb-1">
-                  <span
-                    class="px-2 py-0.5 rounded-xs font-bold text-[10px] uppercase"
-                    :class="[
-                      item.tipe === 'Ditemukan' ? 'bg-emerald-100 text-emerald-800' : '',
-                      item.tipe === 'Hilang' ? 'bg-amber-100 text-amber-900' : '',
-                      item.tipe === 'Selesai' ? 'bg-surface-muted text-ink-muted' : ''
-                    ]"
-                  >
-                    {{ item.tipe }}
-                  </span>
-                </div>
-
-                <h3 class="font-serif text-lg text-ink font-normal leading-snug mb-1">
-                  {{ item.title }}
-                </h3>
-
-                <div class="text-xs font-semibold text-ink mb-1">
-                  {{ item.location }}
-                </div>
-
-                <div class="text-[11px] text-ink-muted mb-2">
-                  {{ item.time }}
-                </div>
-
-                <p class="text-xs text-ink leading-relaxed line-clamp-2">
-                  {{ item.description }}
-                </p>
-              </div>
-
-              <!-- Action Links -->
-              <div class="flex flex-wrap items-center justify-between gap-2 pt-3 mt-2 border-t border-border/40 text-xs">
-                <span
-                  v-if="item.isResolved"
-                  class="text-[11px] font-semibold text-ink-muted"
-                >
-                  {{ item.actionText }}
-                </span>
-
-                <div v-else class="flex flex-wrap items-center gap-3">
-                  <a
-                    v-if="buildWhatsappLink(item)"
-                    :href="buildWhatsappLink(item)"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="font-semibold text-primary hover:underline text-xs cursor-pointer"
-                  >
-                    {{ item.actionText }}
-                  </a>
-                  <span v-else class="text-[11px] text-ink-muted">
-                    Kontak WA tidak tersedia
-                  </span>
-
-                  <button
-                    v-if="isOwnReport(item)"
-                    type="button"
-                    @click="handleResolve(item)"
-                    class="text-[11px] text-ink-muted hover:text-ink underline cursor-pointer"
-                  >
-                    Tandai selesai
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  @click="openReportItem(item)"
-                  class="text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
-                  :class="
-                    reportedItemIds.has(item.id)
-                      ? 'text-emerald-700 font-semibold'
-                      : 'text-ink-muted hover:text-red-700'
-                  "
-                >
-                  <Flag class="w-3 h-3" />
-                  <span>{{ reportedItemIds.has(item.id) ? 'Dilaporkan' : 'Laporkan' }}</span>
-                </button>
-              </div>
-            </div>
-          </article>
+            :item="item"
+            :whatsapp-link="buildWhatsappLink(item)"
+            :is-owner="isOwnReport(item)"
+            :is-reported="reportedItemIds.has(item.id)"
+            @resolve="handleResolve(item)"
+            @report="openReportItem(item)"
+            @image-error="item.image = ''"
+          />
         </div>
 
         <!-- Right: Create Report Form (Sesuai Figma 09) -->

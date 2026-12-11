@@ -1,4 +1,9 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN REGISTRASI & VERIFIKASI OTP EMAIL (RegisterView.vue)
+// - Layout Grid 12-kolom (lg:grid-cols-12): informasi privasi di kiri & kartu formulir di kanan.
+// - Pendaftaran dinamis 2 tahap: input data + Turnstile -> verifikasi 6 kotak kode OTP via email Resend.
+// =====================================================================
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import {

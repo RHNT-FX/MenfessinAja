@@ -1,3 +1,11 @@
+// =====================================================================
+// KONFIGURASI VUE ROUTER (router/index.ts)
+// - Menggunakan createWebHistory() agar URL bersih tanpa tanda hash (#).
+// - Memetakan > 5 rute halaman (/, /marketplace, /lost-found, /login, /register,
+//   /profil, /admin, /bantuan, /pedoman, /privasi + rute redirect alias).
+// - Dilengkapi scrollBehavior (otomatis ke atas saat pindah halaman) dan
+//   beforeEach guard (judul tab dinamis & proteksi akses login/admin).
+// =====================================================================
 import { createRouter, createWebHistory } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
 
@@ -90,6 +98,7 @@ const router = createRouter({
       meta: { title: 'Kebijakan Privasi' }
     }
   ],
+  // Mengembalikan posisi scroll ke paling atas (top: 0) setiap pindah ke halaman baru
   scrollBehavior(to, from) {
     if (to.path === from.path) {
       return false;
@@ -98,6 +107,7 @@ const router = createRouter({
   }
 });
 
+// Navigation Guard global: berjalan sebelum setiap perpindahan rute
 router.beforeEach((to, _from, next) => {
   if (to.meta.title) {
     document.title = `${to.meta.title} - Menfessin Aja`;

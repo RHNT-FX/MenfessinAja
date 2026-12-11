@@ -1,4 +1,9 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN BANTUAN, PEDOMAN & PRIVASI (HelpView.vue)
+// - Satu halaman dinamis yang menyinkronkan tab aktif dengan route (/bantuan, /pedoman, /privasi).
+// - Dilengkapi fitur interaktif accordion FAQ dan pencarian kata kunci FAQ real-time.
+// =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import {
   ChevronDown,

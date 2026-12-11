@@ -1,20 +1,26 @@
+/* =====================================================================
+ * GLOBAL STYLESHEET & SCROLLBAR KUSTOM (style.css)
+ * - Mengaktifkan 3 layer Tailwind CSS: base (reset), components, dan utilities.
+ * - Mengatur tampilan scrollbar WebKit setebal 6px agar rapi di seluruh halaman & modal.
+ * ===================================================================== */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   body {
+    /* Latar #F5F2EA (canvas), teks #20211F (ink), font Inter, dan teks lebih halus (antialiased) */
     @apply bg-canvas text-ink font-sans antialiased;
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Custom input and button reset matching Figma's editorial look */
+  /* Menjaga warna teks elemen input form konsisten dengan warna tinta utama */
   input, textarea, select {
     @apply text-ink;
   }
 }
 
-/* Custom editorial scrollbar */
+/* Scrollbar kustom 6px: berfungsi di halaman utama maupun kontainer overflow-y-auto / overflow-x-auto */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -24,11 +30,13 @@
   background: transparent;
 }
 
+/* Thumb scrollbar warna border standar (#CDCAC1) berbentuk kapsul penuh */
 ::-webkit-scrollbar-thumb {
   background: #CDCAC1;
   border-radius: 9999px;
 }
 
+/* Warna scrollbar sedikit lebih gelap saat di-hover kursor */
 ::-webkit-scrollbar-thumb:hover {
   background: #9E9B92;
 }

@@ -1,37 +1,36 @@
 <script setup lang="ts">
+// =====================================================================
+// ROOT LAYOUT APLIKASI (App.vue)
+// - Membungkus seluruh halaman dengan struktur Flexbox vertikal (min-h-screen flex-col)
+//   agar AppFooter selalu menempel di bawah meski konten pendek.
+// - overflow-x-hidden mencegah munculnya scrollbar horizontal yang tidak diinginkan.
+// - Konten dinamis halaman dirender di dalam <router-view /> sesuai URL Vue Router.
+// =====================================================================
+import AppFooter from '@/components/layout/AppFooter.vue';
 import AppNavbar from '@/components/layout/AppNavbar.vue';
 import { useAuthStore } from '@/stores/auth';
 import { onMounted } from 'vue';
 
 const authStore = useAuthStore();
 
+// Memulihkan sesi pengguna dari localStorage saat aplikasi pertama kali dibuka
 onMounted(() => {
   authStore.initFromStorage();
 });
 </script>
 
 <template>
+  <!-- Wrapper utama: Flexbox vertikal tinggi penuh (100vh) dengan warna dasar #F5F2EA -->
   <div class="min-h-screen flex flex-col bg-canvas text-ink font-sans selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden">
-    <!-- Navbar Header -->
+    <!-- Komponen Header / Navbar Utama (sticky top) -->
     <AppNavbar />
 
-    <!-- Main Content Area -->
+    <!-- Area Konten Utama Dinamis: flex-1 mengisi sisa tinggi ruang di antara Header & Footer -->
     <main class="flex-1 w-full px-4 sm:px-8 lg:px-12 py-6 sm:py-8">
       <router-view />
     </main>
 
-    <!-- Footer (Sesuai Figma) -->
-    <footer class="border-t border-border bg-canvas py-8 text-xs text-ink-muted">
-      <div class="w-full px-4 sm:px-8 lg:px-12 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <p class="font-medium">Menfessin Aja. © 2026</p>
-        <div class="flex items-center gap-4 text-ink-muted">
-          <router-link to="/privasi" class="hover:text-ink transition-colors">Privasi</router-link>
-          <span>/</span>
-          <router-link to="/pedoman" class="hover:text-ink transition-colors">Pedoman</router-link>
-          <span>/</span>
-          <router-link to="/bantuan" class="hover:text-ink transition-colors">Bantuan</router-link>
-        </div>
-      </div>
-    </footer>
+    <!-- Komponen Footer Terpisah -->
+    <AppFooter />
   </div>
 </template>

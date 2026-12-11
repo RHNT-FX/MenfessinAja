@@ -1,4 +1,9 @@
 <script setup lang="ts">
+// =====================================================================
+// KOMPONEN MODAL LAPORKAN KIRIMAN (ReportPostModal.vue)
+// - Modal interaktif untuk melaporkan konten melanggar ke Antrean Moderasi Admin.
+// - Menggunakan overlay fixed inset-0 z-50 dengan overflow-y-auto agar tetap dapat di-scroll di HP.
+// =====================================================================
 import { apiFetch } from '@/utils/api';
 import type { ReportReasonCategory } from '@menfessin-aja/shared';
 import { AlertTriangle, CheckCircle2, Flag, Loader2, X } from 'lucide-vue-next';

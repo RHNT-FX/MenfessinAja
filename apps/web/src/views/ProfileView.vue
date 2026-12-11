@@ -1,4 +1,10 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN PROFIL & RIWAYAT SAYA (ProfileView.vue)
+// - Layout responsif Flex (Sidebar + Konten Utama) dan Grid 12-kolom (md:grid-cols-12) untuk tab & formulir.
+// - Kartu identitas memakai avatar bulat (rounded-full ring-4 ring-primary-soft).
+// - Riwayat kiriman dimuat dinamis per akun dari GET /api/posts/me.
+// =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';

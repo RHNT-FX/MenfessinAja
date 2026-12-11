@@ -1,4 +1,9 @@
 <script setup lang="ts">
+// =====================================================================
+// KOMPONEN VERIFIKASI CLOUDFLARE TURNSTILE (TurnstileWidget.vue)
+// - Membungkus widget anti-bot Cloudflare Turnstile dengan binding dua arah v-model (modelValue).
+// - Otomatis memuat widget native di browser produksi, dengan fallback simulasi lokal jika offline.
+// =====================================================================
 import { Check, Loader2, RefreshCw, ShieldCheck } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 

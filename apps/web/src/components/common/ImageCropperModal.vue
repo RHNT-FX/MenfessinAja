@@ -1,4 +1,10 @@
 <script setup lang="ts">
+// =====================================================================
+// KOMPONEN MODAL CROP FOTO 1:1 (ImageCropperModal.vue)
+// - Dirender di luar hierarchy DOM via <Teleport to="body"> (z-[70]) agar tidak terpotong modal lain.
+// - Memungkinkan pengguna menggeser (Pointer Events), zoom (1x-3x), & memutar foto di kotak aspect-square,
+//   lalu mengekspor hasilnya via HTML5 Canvas ke WebP (< 100 KB).
+// =====================================================================
 import { compressCanvasToWebp, type CompressionResult } from '@/utils/imageCompressor';
 import {
   Check,

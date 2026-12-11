@@ -1,4 +1,10 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN DASBOR MODERASI ADMIN (AdminDashboardView.vue)
+// - Dilindungi oleh Route Guard khusus role 'admin' di router/index.ts.
+// - Seluruh tabel antrean & transaksi dibangun memakai CSS Grid 12-kolom (tanpa tag <table>).
+// - Panel detail tinjauan menggunakan sticky top-24 dan antrean/log audit diperbarui dinamis via API.
+// =====================================================================
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import {

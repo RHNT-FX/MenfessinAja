@@ -1,5 +1,14 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN LINIMASA MENFESS (TimelineView.vue)
+// - Menampilkan daftar menfess dinamis dari backend (GET /api/posts?kategori=menfess).
+// - Layout responsif: Sidebar kiri (AppSidebar) + Feed utama (flex-1 min-w-0).
+// - Interaktivitas: tulis menfess (modal scrollable max-h-[90vh]), filter topik via URL query,
+//   urutkan Terbaru/Populer, upvote/downvote, komentar modal, & laporkan postingan.
+// - Gaya visual: border kartu 1px (#CDCAC1), radius rounded-sm (2px), aksen #284DB0.
+// =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import MenfessComposerBar from '@/components/menfess/MenfessComposerBar.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -15,7 +24,6 @@ import {
 } from '@menfessin-aja/shared';
 import {
   AlertTriangle,
-  ArrowUpRight,
   CheckCircle2,
   Clock,
   Flag,
@@ -824,8 +832,9 @@ function handlePostReported(postId: string) {
 </script>
 
 <template>
+  <!-- Wrapper halaman Linimasa: flex-col di mobile/tablet, flex-row dengan Sidebar di desktop (lg >= 1024px) -->
   <div class="flex flex-col lg:flex-row items-start gap-6 lg:gap-8 w-full max-w-full">
-    <!-- Left Sidebar (Sesuai Figma) -->
+    <!-- Sidebar Kiri: menu navigasi & filter topik (hanya tampil di desktop lg:flex) -->
     <AppSidebar
       :active-topic="selectedTopic"
       :topic-counts="topicCounts"
@@ -833,7 +842,7 @@ function handlePostReported(postId: string) {
       @filter-topic="handleFilterTopic"
     />
 
-    <!-- Main Feed Area (Sesuai Figma 01_Menfess_feed_Desktop.png) -->
+    <!-- Area Konten Feed Utama: flex-1 mengisi sisa lebar layar, min-w-0 mencegah overflow horizontal -->
     <div class="flex-1 min-w-0 w-full">
       <!-- Header Section -->
       <div class="mb-6">
@@ -848,19 +857,10 @@ function handlePostReported(postId: string) {
         </p>
       </div>
 
-      <!-- Quick Compose Box (Sesuai Figma) -->
-      <div class="bg-surface border border-border p-4 mb-6 rounded-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
-        <span class="text-xs text-ink-muted">Ada yang mau diceritain hari ini?</span>
-        <button
-          @click="handleOpenCreate"
-          class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-4 py-2 rounded-sm transition-all flex items-center justify-center gap-1.5"
-        >
-          <span>Tulis Menfess</span>
-          <ArrowUpRight class="w-3.5 h-3.5" />
-        </button>
-      </div>
+      <!-- Komponen Pemicu Tulis Menfess (terpisah di components/menfess/MenfessComposerBar.vue) -->
+      <MenfessComposerBar @open-create="handleOpenCreate" />
 
-      <!-- Mobile / Tablet Topic Chips -->
+      <!-- Chip Filter Topik khusus Mobile & Tablet (< 1024px) dengan scroll horizontal (overflow-x-auto) -->
       <div class="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-2 mb-3 text-xs">
         <button
           v-for="t in MENFESS_TOPICS"
@@ -1068,7 +1068,7 @@ function handlePostReported(postId: string) {
       </div>
     </div>
 
-    <!-- COMPOSE MODAL -->
+    <!-- Modal Tulis Menfess & Pembayaran Superchat: dibatasi tinggi maksimal 90vh dengan scroll vertikal internal (overflow-y-auto) -->
     <div
       v-if="isCreateOpen"
       class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"

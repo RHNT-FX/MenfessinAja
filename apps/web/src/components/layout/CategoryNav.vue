@@ -1,4 +1,9 @@
 <script setup lang="ts">
+// =====================================================================
+// KOMPONEN TAB NAVIGASI KATEGORI (CategoryNav.vue)
+// - Komponen navigasi sekunder berbentuk pill horizontal dengan scroll (overflow-x-auto).
+// - Menandai tab aktif menggunakan warna aksen primary (#284DB0) secara dinamis via useRoute().
+// =====================================================================
 import { HelpCircle, MessageSquare, ShoppingBag } from 'lucide-vue-next';
 import { useRoute } from 'vue-router';
 

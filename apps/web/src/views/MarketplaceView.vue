@@ -1,6 +1,14 @@
 <script setup lang="ts">
+// =====================================================================
+// HALAMAN MARKETPLACE C2C (MarketplaceView.vue)
+// - Etalase jual-beli barang kampus dengan filter pencarian & kondisi (Semua / Barang Bekas / Barang Baru).
+// - Layout responsif 12-kolom (lg:grid-cols-12): katalog kartu 1:1 di kiri & detail produk sticky di kanan.
+// - Terintegrasi dengan ImageCropperModal (crop kotak 1:1 + WebP < 100 KB), Cloudflare Turnstile,
+//   otorisasi pemilik ('Tandai sudah terjual'), & slider durasi Boost Listing (1-15 hari).
+// =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
+import MarketplaceProductCard from '@/components/marketplace/MarketplaceProductCard.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -740,77 +748,21 @@ function formatRupiah(num: number) {
         </button>
       </div>
 
-      <!-- 2-Column Layout: Grid Katalog & Sticky Product Detail (Sesuai Figma) -->
+      <!-- Layout 2 Kolom Grid 12-Kolom (lg:grid-cols-12): Katalog Kartu Kiri + Panel Detail Sticky Kanan -->
       <div v-else class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        <!-- Left: Product Grid Cards (Sesuai Figma) -->
+        <!-- Kiri (7 kolom): Grid Produk 1 kolom di mobile, 2 kolom di sm (>= 640px) -->
         <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div
+          <MarketplaceProductCard
             v-for="prod in filteredProducts"
             :key="prod.id"
-            @click="selectedProduct = prod"
-            class="bg-surface border p-3 rounded-sm cursor-pointer transition-all hover:border-ink/40 group flex flex-col justify-between"
-            :class="[
-              selectedProduct?.id === prod.id ? 'border-primary ring-1 ring-primary' : 'border-border',
-              isItemBoostActive(prod) ? 'bg-primary-soft/30' : ''
-            ]"
-          >
-            <div>
-              <!-- Product Image Container (1:1 Kotak) -->
-              <div class="w-full aspect-square bg-surface-muted rounded-xs overflow-hidden mb-3 relative border border-border/60">
-                <img
-                  v-if="prod.image"
-                  :src="prod.image"
-                  :alt="prod.title"
-                  @error="prod.image = ''"
-                  class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-                <div
-                  v-else
-                  class="w-full h-full flex flex-col items-center justify-center bg-[#E8E6DF] text-ink-muted select-none"
-                >
-                  <ImageOff class="w-7 h-7 opacity-55 mb-1.5" />
-                  <span class="text-[10px] font-bold tracking-widest uppercase opacity-75">NO IMAGE</span>
-                  <span class="text-[9px] opacity-60">Tidak ada foto</span>
-                </div>
-                <!-- Boosted Badge (Aktif sesuai hari yang dipilih, lalu kembali jadi biasa) -->
-                <span
-                  v-if="isItemBoostActive(prod)"
-                  class="absolute top-2 left-2 px-1.5 py-0.5 bg-primary text-white text-[9px] font-bold uppercase rounded-xs tracking-wider flex items-center gap-1 shadow-xs"
-                >
-                  <Sparkles class="w-2.5 h-2.5" />
-                  <span>BOOSTED{{ getItemBoostRemaining(prod) ? ` · ${getItemBoostRemaining(prod)}` : '' }}</span>
-                </span>
-                <!-- Status Badge -->
-                <span
-                  class="absolute bottom-2 right-2 px-1.5 py-0.5 text-[10px] font-semibold rounded-xs backdrop-blur-md"
-                  :class="prod.status === 'Terjual' ? 'bg-ink/80 text-white' : 'bg-surface/90 text-ink border border-border'"
-                >
-                  {{ prod.status }}
-                </span>
-              </div>
-
-              <!-- Price & Category -->
-              <div class="flex items-baseline justify-between gap-2 mb-1">
-                <span class="font-bold text-ink text-sm sm:text-base">
-                  {{ formatRupiah(prod.price) }}
-                </span>
-                <span class="text-[10px] text-ink-muted">
-                  {{ prod.condition }}
-                </span>
-              </div>
-
-              <!-- Title -->
-              <h3 class="text-xs font-semibold text-ink group-hover:text-primary transition-colors line-clamp-1 mb-1">
-                {{ prod.shortTitle }}
-              </h3>
-
-              <!-- Location & Nego -->
-              <div class="text-[11px] text-ink-muted flex items-center justify-between">
-                <span>{{ prod.location }}</span>
-                <span>{{ prod.negotiable }}</span>
-              </div>
-            </div>
-          </div>
+            :product="prod"
+            :is-selected="selectedProduct?.id === prod.id"
+            :is-boosted="isItemBoostActive(prod)"
+            :boost-remaining="getItemBoostRemaining(prod)"
+            :formatted-price="formatRupiah(prod.price)"
+            @select="selectedProduct = prod"
+            @image-error="prod.image = ''"
+          />
         </div>
 
         <!-- Right: Sticky Product Detail Card (Sesuai Figma 07) -->

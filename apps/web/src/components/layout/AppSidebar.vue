@@ -1,4 +1,10 @@
 <script setup lang="ts">
+// =====================================================================
+// KOMPONEN SIDEBAR KIRI DESKTOP (AppSidebar.vue)
+// - Tampil khusus di desktop (>= 1024px / hidden lg:flex) selebar 240px (w-60 shrink-0).
+// - Berisi navigasi halaman utama, tombol '+ Tulis Menfess', filter topik dinamis
+//   melalui query URL (/?topic=...), dan tautan bantuan/pedoman.
+// =====================================================================
 import { useAuthStore } from '@/stores/auth';
 import { MENFESS_TOPICS, findTopicByAny, type MenfessTopic } from '@/utils/topics';
 import { HelpCircle, MessageSquare, ShoppingBag, User } from 'lucide-vue-next';
@@ -55,6 +61,7 @@ function handleWriteMenfess() {
 </script>
 
 <template>
+  <!-- Aside kiri selebar 240px (w-60), disembunyikan di mobile/tablet dan muncul di desktop (hidden lg:flex) -->
   <aside class="w-60 shrink-0 hidden lg:flex flex-col gap-6 text-xs text-ink select-none pr-4">
     <!-- SEKITAR KAMU (Sesuai Figma) -->
     <div class="space-y-2.5">
