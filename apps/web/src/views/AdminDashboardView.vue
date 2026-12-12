@@ -33,6 +33,7 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
+  User as UserIcon,
   UserCheck,
   Users,
   UserX,
@@ -626,6 +627,45 @@ function formatTime(isoStr: string) {
   <div class="flex flex-col lg:flex-row items-start gap-6 lg:gap-8 w-full max-w-full">
     <!-- Left Moderator Sidebar -->
     <aside class="w-60 shrink-0 hidden lg:flex flex-col gap-6 text-xs text-ink select-none pr-4">
+      <!-- Navigasi Tampilan Pengguna Biasa (Admin dapat melihat seluruh halaman user + panel tambahan Admin) -->
+      <div class="space-y-2.5">
+        <div class="text-[11px] font-bold tracking-wider text-ink-muted uppercase">
+          TAMPILAN PENGGUNA
+        </div>
+        <div class="space-y-1">
+          <router-link
+            to="/"
+            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
+          >
+            <MessageSquare class="w-4 h-4" />
+            <span>Menfess</span>
+          </router-link>
+          <router-link
+            to="/marketplace"
+            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
+          >
+            <ShoppingBag class="w-4 h-4" />
+            <span>Marketplace</span>
+          </router-link>
+          <router-link
+            to="/lost-found"
+            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
+          >
+            <HelpCircle class="w-4 h-4" />
+            <span>Lost &amp; Found</span>
+          </router-link>
+          <router-link
+            to="/profil"
+            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
+          >
+            <UserIcon class="w-4 h-4" />
+            <span>Profil Saya</span>
+          </router-link>
+        </div>
+      </div>
+
+      <div class="border-t border-border"></div>
+
       <div class="space-y-2.5">
         <div class="text-[11px] font-bold tracking-wider text-ink-muted uppercase">
           PANEL ADMINISTRATOR

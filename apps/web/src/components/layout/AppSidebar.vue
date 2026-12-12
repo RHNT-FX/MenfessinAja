@@ -7,7 +7,7 @@
 // =====================================================================
 import { useAuthStore } from '@/stores/auth';
 import { MENFESS_TOPICS, findTopicByAny, type MenfessTopic } from '@/utils/topics';
-import { HelpCircle, MessageSquare, ShoppingBag, User } from 'lucide-vue-next';
+import { HelpCircle, MessageSquare, ShieldCheck, ShoppingBag, User } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
@@ -104,6 +104,17 @@ function handleWriteMenfess() {
         >
           <User class="w-4 h-4" />
           <span>Profil Saya</span>
+        </router-link>
+
+        <!-- Halaman tambahan khusus role Admin agar tetap sejajar dengan menu tampilan pengguna biasa -->
+        <router-link
+          v-if="authStore.isAdmin"
+          to="/admin"
+          class="flex items-center gap-3 px-3 py-2 rounded-sm transition-colors"
+          :class="route.path.startsWith('/admin') ? 'bg-ink text-canvas font-bold' : 'text-ink hover:bg-surface-muted font-medium'"
+        >
+          <ShieldCheck class="w-4 h-4" />
+          <span>Dasbor Admin</span>
         </router-link>
       </div>
     </div>

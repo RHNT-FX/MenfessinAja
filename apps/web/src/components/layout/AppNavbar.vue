@@ -61,6 +61,14 @@ function handleLogout() {
         >
           Lost &amp; Found
         </router-link>
+        <router-link
+          v-if="authStore.isAdmin"
+          to="/admin"
+          class="px-3.5 py-2 rounded-sm transition-colors"
+          :class="route.path.startsWith('/admin') ? 'bg-ink text-canvas font-bold' : 'text-ink-muted hover:text-ink hover:bg-surface-muted'"
+        >
+          Dasbor Admin
+        </router-link>
       </nav>
 
       <!-- Aksi Sisi Kanan Navbar (Bantuan, Admin/Profil, Masuk/Keluar) -->
@@ -157,6 +165,14 @@ function handleLogout() {
         :class="route.path.startsWith('/profil') ? 'text-ink border-b-2 border-ink font-bold' : 'text-ink-muted hover:text-ink'"
       >
         Profil
+      </router-link>
+      <router-link
+        v-if="authStore.isAdmin"
+        to="/admin"
+        class="py-2.5 transition-colors whitespace-nowrap"
+        :class="route.path.startsWith('/admin') ? 'text-primary border-b-2 border-primary font-bold' : 'text-ink-muted hover:text-ink'"
+      >
+        Admin
       </router-link>
     </nav>
   </header>
