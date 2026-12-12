@@ -5,7 +5,8 @@
 // - Seluruh tabel antrean & transaksi dibangun memakai CSS Grid 12-kolom (tanpa tag <table>).
 // - Panel detail tinjauan menggunakan sticky top-24 dan antrean/log audit diperbarui dinamis via API.
 // =====================================================================
-import { useAuthStore } from '@/stores/auth';
+import AppSidebar, { type AdminSection } from '@/components/layout/AppSidebar.vue';
+import { useAdminBadgesStore } from '@/stores/adminBadges';
 import { apiFetch } from '@/utils/api';
 import {
   formatRemainingBoostTime,
@@ -21,10 +22,8 @@ import {
   CheckCircle2,
   CreditCard,
   ExternalLink,
-  FileText,
   Flag,
   HelpCircle,
-  Layers,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -33,13 +32,13 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
-  User as UserIcon,
   UserCheck,
   Users,
   UserX,
   Zap
 } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 
 export interface AdminPost extends Post {
   author_email?: string;
@@ -47,10 +46,21 @@ export interface AdminPost extends Post {
   comments_count?: number;
 }
 
-const authStore = useAuthStore();
+const route = useRoute();
+const router = useRouter();
+const adminBadges = useAdminBadgesStore();
+
+function parseAdminSection(raw: unknown): AdminSection {
+  if (raw === 'posts' || raw === 'queue' || raw === 'users' || raw === 'logs' || raw === 'transactions') {
+    return raw;
+  }
+  return 'posts';
+}
 
 // Navigation & Tab state
-const activeSection = ref<'posts' | 'queue' | 'users' | 'logs' | 'transactions'>('posts');
+const activeSection = ref<AdminSection>(
+  parseAdminSection(Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab)
+);
 const activeCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
 const activeStatusFilter = ref<'semua' | 'approved' | 'flagged' | 'rejected' | 'resolved'>('semua');
 const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>('semua');
@@ -81,9 +91,29 @@ const actionFeedback = ref<{ type: 'success' | 'danger' | 'info'; message: strin
 
 const decisionNote = ref('');
 
+function selectSection(section: AdminSection) {
+  activeSection.value = section;
+  const targetTab = section === 'posts' ? undefined : section;
+  const currentTab = Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab;
+  if (currentTab !== targetTab) {
+    router.replace({ path: '/admin', query: targetTab ? { tab: targetTab } : {} });
+  }
+}
+
+watch(
+  () => route.query.tab,
+  (rawTab) => {
+    const next = parseAdminSection(Array.isArray(rawTab) ? rawTab[0] : rawTab);
+    if (activeSection.value !== next) {
+      activeSection.value = next;
+    }
+  }
+);
+
 onMounted(() => {
   loadAllPosts();
   loadFlaggedQueue();
+  loadUsers();
   loadAuditLogs();
   loadTransactions();
 });
@@ -153,6 +183,13 @@ async function loadAllPosts() {
     if (res.success && res.data) {
       allPosts.value = res.data.posts || [];
       totalPosts.value = res.data.total || allPosts.value.length;
+      if (
+        activeCategoryFilter.value === 'semua' &&
+        activeStatusFilter.value === 'semua' &&
+        !searchQuery.value.trim()
+      ) {
+        adminBadges.setCounts({ posts: totalPosts.value });
+      }
     }
   } catch (err: any) {
     showFeedback('danger', err.message || 'Gagal memuat kiriman komunitas');
@@ -180,6 +217,9 @@ async function loadUsers() {
     if (res.success && res.data) {
       usersList.value = res.data.users || [];
       totalUsers.value = res.data.total || usersList.value.length;
+      if (activeUserStatusFilter.value === 'semua' && !searchQuery.value.trim()) {
+        adminBadges.setCounts({ users: totalUsers.value });
+      }
     }
   } catch (err: any) {
     showFeedback('danger', err.message || 'Gagal memuat daftar pengguna');
@@ -194,6 +234,7 @@ async function loadFlaggedQueue() {
     const res = await apiFetch('/api/admin/posts/flagged');
     if (res.success && Array.isArray(res.data)) {
       flaggedPosts.value = res.data;
+      adminBadges.setCounts({ flagged: flaggedPosts.value.length });
       if (flaggedPosts.value.length > 0) {
         const preserved = selectedPost.value
           ? flaggedPosts.value.find((p) => p.id === selectedPost.value?.id)
@@ -243,6 +284,7 @@ async function loadTransactions() {
         : [];
       transactions.value = items;
       totalTransactions.value = Number(res.data.total ?? items.length);
+      adminBadges.setCounts({ transactions: totalTransactions.value });
     }
   } catch (err: any) {
     showFeedback('danger', err.message || 'Gagal memuat riwayat transaksi QRIS');
@@ -625,156 +667,11 @@ function formatTime(isoStr: string) {
 
 <template>
   <div class="flex flex-col lg:flex-row items-start gap-6 lg:gap-8 w-full max-w-full">
-    <!-- Left Moderator Sidebar -->
-    <aside class="w-60 shrink-0 hidden lg:flex flex-col gap-6 text-xs text-ink select-none pr-4">
-      <!-- Navigasi Tampilan Pengguna Biasa (Admin dapat melihat seluruh halaman user + panel tambahan Admin) -->
-      <div class="space-y-2.5">
-        <div class="text-[11px] font-bold tracking-wider text-ink-muted uppercase">
-          TAMPILAN PENGGUNA
-        </div>
-        <div class="space-y-1">
-          <router-link
-            to="/"
-            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
-          >
-            <MessageSquare class="w-4 h-4" />
-            <span>Menfess</span>
-          </router-link>
-          <router-link
-            to="/marketplace"
-            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
-          >
-            <ShoppingBag class="w-4 h-4" />
-            <span>Marketplace</span>
-          </router-link>
-          <router-link
-            to="/lost-found"
-            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
-          >
-            <HelpCircle class="w-4 h-4" />
-            <span>Lost &amp; Found</span>
-          </router-link>
-          <router-link
-            to="/profil"
-            class="flex items-center gap-2.5 px-3 py-2 rounded-sm text-ink hover:bg-surface-muted font-medium transition-colors"
-          >
-            <UserIcon class="w-4 h-4" />
-            <span>Profil Saya</span>
-          </router-link>
-        </div>
-      </div>
-
-      <div class="border-t border-border"></div>
-
-      <div class="space-y-2.5">
-        <div class="text-[11px] font-bold tracking-wider text-ink-muted uppercase">
-          PANEL ADMINISTRATOR
-        </div>
-        <div class="space-y-1">
-          <!-- 1. Semua Kiriman (Feed Monitor) -->
-          <button
-            @click="activeSection = 'posts'"
-            class="w-full flex items-center justify-between px-3 py-2 rounded-sm text-left transition-colors font-semibold"
-            :class="activeSection === 'posts' ? 'bg-primary-soft text-primary font-bold' : 'text-ink hover:bg-surface-muted'"
-          >
-            <div class="flex items-center gap-2.5">
-              <Layers class="w-4 h-4" />
-              <span>Semua Kiriman</span>
-            </div>
-            <span
-              v-if="totalPosts > 0"
-              class="px-1.5 py-0.2 bg-surface-muted text-ink-muted text-[10px] font-bold rounded-xs border border-border"
-            >
-              {{ totalPosts }}
-            </span>
-          </button>
-
-          <!-- 2. Antrean Moderasi (Flagged Queue) -->
-          <button
-            @click="activeSection = 'queue'"
-            class="w-full flex items-center justify-between px-3 py-2 rounded-sm text-left transition-colors font-semibold"
-            :class="activeSection === 'queue' ? 'bg-primary-soft text-primary font-bold' : 'text-ink hover:bg-surface-muted'"
-          >
-            <div class="flex items-center gap-2.5">
-              <ShieldAlert class="w-4 h-4" />
-              <span>Antrean Moderasi</span>
-            </div>
-            <span
-              v-if="flaggedPosts.length > 0"
-              class="px-1.5 py-0.2 bg-amber-200 text-amber-900 text-[10px] font-bold rounded-xs"
-            >
-              {{ flaggedPosts.length }}
-            </span>
-          </button>
-
-          <!-- 3. Kelola Pengguna (User Management) -->
-          <button
-            @click="activeSection = 'users'"
-            class="w-full flex items-center justify-between px-3 py-2 rounded-sm text-left transition-colors font-semibold"
-            :class="activeSection === 'users' ? 'bg-primary-soft text-primary font-bold' : 'text-ink hover:bg-surface-muted'"
-          >
-            <div class="flex items-center gap-2.5">
-              <Users class="w-4 h-4" />
-              <span>Kelola Pengguna</span>
-            </div>
-            <span
-              v-if="totalUsers > 0"
-              class="px-1.5 py-0.2 bg-surface-muted text-ink-muted text-[10px] font-bold rounded-xs border border-border"
-            >
-              {{ totalUsers }}
-            </span>
-          </button>
-
-          <!-- 4. Log Audit Moderasi -->
-          <button
-            @click="activeSection = 'logs'"
-            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-sm text-left transition-colors font-medium"
-            :class="activeSection === 'logs' ? 'bg-primary-soft text-primary font-bold' : 'text-ink hover:bg-surface-muted'"
-          >
-            <FileText class="w-4 h-4" />
-            <span>Log Audit</span>
-          </button>
-
-          <!-- 5. Transaksi QRIS Midtrans -->
-          <button
-            @click="activeSection = 'transactions'"
-            class="w-full flex items-center justify-between px-3 py-2 rounded-sm text-left transition-colors font-medium"
-            :class="activeSection === 'transactions' ? 'bg-primary-soft text-primary font-bold' : 'text-ink hover:bg-surface-muted'"
-          >
-            <div class="flex items-center gap-2.5">
-              <CreditCard class="w-4 h-4" />
-              <span>Transaksi QRIS</span>
-            </div>
-            <span
-              v-if="transactions.length > 0"
-              class="px-1.5 py-0.2 bg-surface-muted text-ink-muted text-[10px] font-bold rounded-xs border border-border"
-            >
-              {{ transactions.length }}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      <div class="border-t border-border"></div>
-
-      <!-- Links Informasi -->
-      <div class="space-y-2 text-xs text-ink-muted">
-        <router-link to="/pedoman" class="block font-semibold text-ink hover:underline">
-          Pedoman Komunitas ↗
-        </router-link>
-        <router-link to="/bantuan" class="block hover:text-ink transition-colors">
-          Bantuan & FAQ
-        </router-link>
-        <router-link to="/privasi" class="block hover:text-ink transition-colors">
-          Kebijakan Privasi
-        </router-link>
-      </div>
-
-      <div class="text-[11px] text-ink-muted leading-relaxed mt-auto pt-4 border-t border-border">
-        Administrator: <strong class="text-ink">{{ authStore.user?.email }}</strong><br />
-        Tindakan moderasi dicatat secara permanen di basis data Supabase.
-      </div>
-    </aside>
+    <!-- Sidebar Kiri Terpadu (identik di seluruh halaman khusus role Admin) -->
+    <AppSidebar
+      :active-admin-section="activeSection"
+      @select-admin-section="selectSection"
+    />
 
     <!-- Main Content Area -->
     <div class="flex-1 min-w-0 w-full space-y-6">
@@ -903,35 +800,35 @@ function formatTime(isoStr: string) {
       <!-- Mobile navigation pills -->
       <div class="flex lg:hidden items-center gap-2 overflow-x-auto pb-1 text-xs">
         <button
-          @click="activeSection = 'posts'"
+          @click="selectSection('posts')"
           class="px-3 py-1.5 rounded-sm whitespace-nowrap font-medium"
           :class="activeSection === 'posts' ? 'bg-primary text-white font-bold' : 'bg-surface border border-border text-ink'"
         >
           Semua Kiriman ({{ totalPosts }})
         </button>
         <button
-          @click="activeSection = 'queue'"
+          @click="selectSection('queue')"
           class="px-3 py-1.5 rounded-sm whitespace-nowrap font-medium"
           :class="activeSection === 'queue' ? 'bg-primary text-white font-bold' : 'bg-surface border border-border text-ink'"
         >
           Antrean ({{ flaggedPosts.length }})
         </button>
         <button
-          @click="activeSection = 'users'"
+          @click="selectSection('users')"
           class="px-3 py-1.5 rounded-sm whitespace-nowrap font-medium"
           :class="activeSection === 'users' ? 'bg-primary text-white font-bold' : 'bg-surface border border-border text-ink'"
         >
           Pengguna
         </button>
         <button
-          @click="activeSection = 'logs'"
+          @click="selectSection('logs')"
           class="px-3 py-1.5 rounded-sm whitespace-nowrap font-medium"
           :class="activeSection === 'logs' ? 'bg-primary text-white font-bold' : 'bg-surface border border-border text-ink'"
         >
           Log Audit
         </button>
         <button
-          @click="activeSection = 'transactions'"
+          @click="selectSection('transactions')"
           class="px-3 py-1.5 rounded-sm whitespace-nowrap font-medium"
           :class="activeSection === 'transactions' ? 'bg-primary text-white font-bold' : 'bg-surface border border-border text-ink'"
         >

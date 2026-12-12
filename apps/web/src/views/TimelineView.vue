@@ -874,8 +874,11 @@ function handlePostReported(postId: string) {
       <!-- Komponen Pemicu Tulis Menfess (terpisah di components/menfess/MenfessComposerBar.vue) -->
       <MenfessComposerBar @open-create="handleOpenCreate" />
 
-      <!-- Chip Filter Topik khusus Mobile & Tablet (< 1024px) dengan scroll horizontal (overflow-x-auto) -->
-      <div class="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-2 mb-3 text-xs">
+      <!-- Chip Filter Topik: tampil di mobile/tablet, serta tetap tampil di desktop khusus Admin -->
+      <div
+        class="items-center gap-1.5 overflow-x-auto pb-2 mb-3 text-xs"
+        :class="authStore.isAdmin ? 'flex' : 'flex lg:hidden'"
+      >
         <button
           v-for="t in MENFESS_TOPICS"
           :key="t.sidebarLabel"

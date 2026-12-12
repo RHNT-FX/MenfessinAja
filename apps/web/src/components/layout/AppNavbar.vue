@@ -65,7 +65,7 @@ function handleLogout() {
           v-if="authStore.isAdmin"
           to="/admin"
           class="px-3.5 py-2 rounded-sm transition-colors"
-          :class="route.path.startsWith('/admin') ? 'bg-ink text-canvas font-bold' : 'text-ink-muted hover:text-ink hover:bg-surface-muted'"
+          :class="route.path.startsWith('/admin') ? 'bg-primary-soft text-primary font-bold' : 'text-ink-muted hover:text-ink hover:bg-surface-muted'"
         >
           Dasbor Admin
         </router-link>
