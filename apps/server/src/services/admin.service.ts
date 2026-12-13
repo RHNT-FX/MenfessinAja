@@ -297,7 +297,7 @@ export class AdminService {
    * Mengambil riwayat log audit moderasi
    */
   static async getAuditLogs(): Promise<ModerationLogEntity[]> {
-    return ModerationRepository.getLogs(30);
+    return ModerationRepository.getLogs(100);
   }
 
   /**

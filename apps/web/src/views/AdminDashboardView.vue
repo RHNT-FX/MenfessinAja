@@ -35,6 +35,7 @@ import {
   UserCheck,
   Users,
   UserX,
+  X,
   Zap
 } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
@@ -65,6 +66,7 @@ const activeQueueStatusTab = ref<'waiting' | 'approved' | 'rejected'>('waiting')
 const activeCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
 const activeStatusFilter = ref<'semua' | 'approved' | 'flagged' | 'rejected' | 'resolved'>('semua');
 const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>('semua');
+const activeLogDecisionFilter = ref<'semua' | 'approve' | 'flagged_ai' | 'reject'>('semua');
 const activeTxnStatusFilter = ref<'semua' | 'settlement' | 'pending' | 'failed'>('semua');
 const activeTxnFeatureFilter = ref<'semua' | 'superchat' | 'boost_listing'>('semua');
 const searchQuery = ref('');
@@ -648,6 +650,39 @@ watch(filteredFlaggedPosts, (list) => {
   }
 });
 
+const filteredAuditLogs = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return auditLogs.value.filter((log) => {
+    if (activeLogDecisionFilter.value !== 'semua' && log.keputusan !== activeLogDecisionFilter.value) {
+      return false;
+    }
+
+    if (q) {
+      const statusText =
+        log.keputusan === 'approve'
+          ? 'disetujui acc approve'
+          : log.keputusan === 'flagged_ai'
+          ? 'ditahan ai flagged'
+          : 'ditolak sanksi reject ban flag';
+      const hay = [
+        log.id,
+        log.post_id,
+        log.post_snippet,
+        log.admin_email,
+        log.alasan,
+        log.keputusan,
+        statusText
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+
+    return true;
+  });
+});
+
 // Statistik & filter riwayat transaksi QRIS
 const txnStats = computed(() => {
   let totalRevenue = 0;
@@ -857,12 +892,27 @@ function formatTime(isoStr: string) {
           :placeholder="
             activeSection === 'users'
               ? 'Cari email pengguna... (tekan Enter)'
+              : activeSection === 'logs'
+              ? 'Cari log audit: ID, admin, cuplikan kiriman, catatan, atau status...'
               : activeSection === 'transactions'
               ? 'Cari Order ID Midtrans, email pembayar, atau judul kiriman...'
               : 'Cari kata kunci, ID kiriman, atau penulis... (tekan Enter)'
           "
-          class="w-full pl-10 pr-4 py-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink placeholder:text-ink-muted transition-colors"
+          class="w-full pl-10 pr-9 py-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink placeholder:text-ink-muted transition-colors"
         />
+        <button
+          v-if="searchQuery"
+          type="button"
+          @click="
+            searchQuery = '';
+            if (activeSection === 'posts') loadAllPosts();
+            else if (activeSection === 'users') loadUsers();
+          "
+          title="Bersihkan pencarian"
+          class="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink p-1 rounded-xs transition-colors cursor-pointer"
+        >
+          <X class="w-3.5 h-3.5" />
+        </button>
       </div>
 
       <!-- Mobile navigation pills -->
@@ -1850,9 +1900,52 @@ function formatTime(isoStr: string) {
       <!-- SECTION 4: LOG AUDIT MODERASI -->
       <!-- ================================================================= -->
       <div v-else-if="activeSection === 'logs'" class="space-y-4">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 class="font-serif text-xl text-ink font-normal">Riwayat Log Audit Moderasi</h3>
-          <span class="text-xs text-ink-muted">{{ auditLogs.length }} tindakan tercatat</span>
+          <span class="text-xs text-ink-muted">
+            {{
+              searchQuery.trim() || activeLogDecisionFilter !== 'semua'
+                ? `Menampilkan ${filteredAuditLogs.length} dari ${auditLogs.length} tindakan`
+                : `${auditLogs.length} tindakan tercatat`
+            }}
+          </span>
+        </div>
+
+        <!-- Filter Keputusan Log Audit -->
+        <div class="flex flex-wrap items-center gap-2 border-b border-border pb-3 text-xs">
+          <span class="text-ink-muted font-semibold mr-1">Filter Keputusan:</span>
+          <button
+            type="button"
+            @click="activeLogDecisionFilter = 'semua'"
+            class="px-2.5 py-1 rounded-sm font-semibold transition-colors cursor-pointer"
+            :class="activeLogDecisionFilter === 'semua' ? 'bg-ink text-canvas' : 'bg-surface border border-border text-ink-muted hover:text-ink'"
+          >
+            Semua
+          </button>
+          <button
+            type="button"
+            @click="activeLogDecisionFilter = 'approve'"
+            class="px-2.5 py-1 rounded-sm font-semibold transition-colors cursor-pointer"
+            :class="activeLogDecisionFilter === 'approve' ? 'bg-emerald-600 text-white' : 'bg-surface border border-border text-emerald-700 hover:bg-emerald-50'"
+          >
+            Disetujui
+          </button>
+          <button
+            type="button"
+            @click="activeLogDecisionFilter = 'flagged_ai'"
+            class="px-2.5 py-1 rounded-sm font-semibold transition-colors cursor-pointer"
+            :class="activeLogDecisionFilter === 'flagged_ai' ? 'bg-amber-600 text-white' : 'bg-surface border border-border text-amber-800 hover:bg-amber-50'"
+          >
+            Ditahan AI
+          </button>
+          <button
+            type="button"
+            @click="activeLogDecisionFilter = 'reject'"
+            class="px-2.5 py-1 rounded-sm font-semibold transition-colors cursor-pointer"
+            :class="activeLogDecisionFilter === 'reject' ? 'bg-red-600 text-white' : 'bg-surface border border-border text-red-700 hover:bg-red-50'"
+          >
+            Ditolak / Sanksi
+          </button>
         </div>
 
         <div v-if="isLoadingLogs" class="p-12 text-center text-xs text-ink-muted flex items-center justify-center gap-2">
@@ -1860,13 +1953,17 @@ function formatTime(isoStr: string) {
           <span>Memuat riwayat log audit...</span>
         </div>
 
-        <div v-else-if="auditLogs.length === 0" class="p-6 text-center text-xs text-ink-muted bg-surface border border-border rounded-sm">
-          Belum ada riwayat tindakan moderasi.
+        <div v-else-if="filteredAuditLogs.length === 0" class="p-6 text-center text-xs text-ink-muted bg-surface border border-border rounded-sm">
+          {{
+            auditLogs.length > 0
+              ? 'Tidak ada log audit yang cocok dengan pencarian atau filter yang dipilih.'
+              : 'Belum ada riwayat tindakan moderasi.'
+          }}
         </div>
 
         <div v-else class="bg-surface border border-border rounded-sm divide-y divide-border text-xs">
           <div
-            v-for="log in auditLogs"
+            v-for="log in filteredAuditLogs"
             :key="log.id"
             class="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3"
           >
