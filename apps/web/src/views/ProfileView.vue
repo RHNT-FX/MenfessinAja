@@ -6,6 +6,7 @@
 // - Riwayat kiriman dimuat dinamis per akun dari GET /api/posts/me.
 // =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import SuspendedNoticeBanner from '@/components/common/SuspendedNoticeBanner.vue';
 import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
@@ -284,9 +285,14 @@ const userInitials = computed(() => {
             </div>
 
             <div class="flex items-center gap-4 text-xs text-ink-muted mt-1">
-              <span class="flex items-center gap-1">
-                <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
-                <span>Aktif • Sesi Aman</span>
+              <span class="flex items-center gap-1.5">
+                <span
+                  class="w-2 h-2 rounded-full inline-block"
+                  :class="authStore.isSuspended ? 'bg-amber-500' : 'bg-emerald-500'"
+                ></span>
+                <span :class="authStore.isSuspended ? 'text-amber-800 font-semibold' : ''">
+                  {{ authStore.isSuspended ? 'Dalam Pantauan (Flag)' : 'Aktif • Sesi Aman' }}
+                </span>
               </span>
               <span>·</span>
               <span class="flex items-center gap-1">
@@ -308,6 +314,8 @@ const userInitials = computed(() => {
       </div>
 
       <!-- Main Layout: Navigation Tabs (Left) & Active Card (Right) -->
+      <SuspendedNoticeBanner v-if="authStore.isSuspended" />
+
       <div class="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
         <!-- Tab Navigation Buttons -->
         <div class="md:col-span-4 bg-surface border border-border rounded-sm p-2 space-y-1 shadow-xs">

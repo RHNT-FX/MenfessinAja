@@ -13,6 +13,7 @@ import {
   type PostStatus,
   type PostUserReport,
   type ReportReasonCategory,
+  type UserStatus,
 } from '@menfessin-aja/shared';
 import { ModerationRepository, SYSTEM_AI_ADMIN_ID } from '../repositories/moderation.repository.js';
 import { PostRepository, type PostWithMeta } from '../repositories/post.repository.js';
@@ -28,6 +29,7 @@ export interface ClientAiHint {
 
 export interface CreateMenfessInput {
   userId: string;
+  authorStatus?: UserStatus;
   teksKonten: string;
   mediaUrl?: string | null;
   categoryPill?: string;
@@ -46,6 +48,32 @@ export interface CreateMenfessOutput {
 }
 
 export class PostService {
+  /**
+   * Jika akun pengirim sedang berstatus 'suspended' (Mode Pantau Admin),
+   * tahan setiap kiriman barunya di antrean moderasi ('flagged' / Waiting).
+   */
+  private static applySuspendedReviewOverride(
+    moderation: ModerationResult,
+    authorStatus?: UserStatus
+  ): ModerationResult {
+    if (authorStatus !== 'suspended') {
+      return moderation;
+    }
+
+    const flags = Array.from(new Set([...(moderation.flags || []), 'akun_dalam_pantauan']));
+    const reason = moderation.isSafe
+      ? 'Akun pengirim sedang dalam Mode Pantau (Flag) oleh Admin sehingga kiriman wajib ditinjau manual sebelum tayang.'
+      : `${moderation.reason || 'Konten ditahan AI Moderator.'} (Akun juga sedang dalam Mode Pantau Admin)`;
+
+    return {
+      ...moderation,
+      isSafe: false,
+      status: 'flagged',
+      flags,
+      reason,
+    };
+  }
+
   /**
    * Mencatat log audit permanen ketika AI Moderator otomatis menahan konten (flagged)
    */
@@ -81,6 +109,7 @@ export class PostService {
   static async createMenfess(input: CreateMenfessInput): Promise<CreateMenfessOutput> {
     const {
       userId,
+      authorStatus,
       teksKonten,
       mediaUrl = null,
       categoryPill = 'Curhat',
@@ -112,22 +141,23 @@ export class PostService {
       };
     }
 
-    // 2. Sanitasi Kontekstual:
-    // - Jika Positif / Aman ('partial'): singkatan pujian (misal 1159) tetap utuh, NIM lengkap & No HP hanya sensor tengah (11****59, 0812****90)
-    // - Jika Negatif / Iseng ('full'): seluruh digit NIM (lengkap maupun singkatan 1159/11077) & No HP disensor penuh (********)!
+    // 2. Sanitasi Kontekstual (mengikuti hasil AI sebelum override status pantauan akun)
+    const aiIsSafe = moderation.isSafe;
     const sanitization = sanitizeContent(teksKonten, {
-      mode: moderation.isSafe ? 'partial' : 'full',
+      mode: aiIsSafe ? 'partial' : 'full',
       extraNims: moderation.detectedNims,
     });
     const sanitizedText = sanitization.sanitizedText;
     const totalNimMasked = sanitization.nimMaskedCount;
 
-    // 3. Simpan ke database dengan status hasil evaluasi AI ('approved', 'flagged', atau 'pending_payment')
-    // Jika user memilih Superchat berbayar, postingan disimpan sebagai 'pending_payment'
-    // sampai transaksi Midtrans diverifikasi settlement oleh webhook.
+    // Terapkan Mode Pantau (Flag) jika akun pengirim berstatus suspended
+    moderation = this.applySuspendedReviewOverride(moderation, authorStatus);
+
+    // 3. Simpan ke database: jika kena Mode Pantau atau tidak aman AI -> 'flagged' (tanpa checkout Superchat)
+    const effectiveSuperchat = isSuperchat && moderation.isSafe;
     const initialStatus: PostStatus = !moderation.isSafe
       ? 'flagged'
-      : isSuperchat
+      : effectiveSuperchat
       ? 'pending_payment'
       : 'approved';
 
@@ -142,8 +172,8 @@ export class PostService {
       upvotes_count: 0,
       extra_meta: {
         category_pill: categoryPill,
-        is_superchat: isSuperchat,
-        ...(isSuperchat ? { boost_duration_days: SUPERCHAT_DURATION_DAYS } : {}),
+        is_superchat: effectiveSuperchat,
+        ...(effectiveSuperchat ? { boost_duration_days: SUPERCHAT_DURATION_DAYS } : {}),
         moderation_flags: moderation.flags,
         moderation_reason: moderation.reason,
         moderation_engine: moderation.engine,
@@ -213,6 +243,7 @@ export class PostService {
    */
   static async createMarketplace(input: {
     userId: string;
+    authorStatus?: UserStatus;
     judul: string;
     deskripsi: string;
     harga: number;
@@ -226,6 +257,7 @@ export class PostService {
   }): Promise<Post> {
     const {
       userId,
+      authorStatus,
       judul,
       deskripsi,
       harga,
@@ -240,22 +272,24 @@ export class PostService {
     const durationDays = clampBoostDays(boostDays, 1);
 
     // Evaluasi judul & deskripsi asli melalui AI Moderator terlebih dahulu
-    const moderation = await AiModerationService.evaluateText(
+    const aiModeration = await AiModerationService.evaluateText(
       `${judul}\n${deskripsi}`
     );
-    const maskMode = moderation.isSafe ? 'partial' : 'full';
+    const maskMode = aiModeration.isSafe ? 'partial' : 'full';
     const sanitizedTitle = sanitizeContent(judul, {
       mode: maskMode,
-      extraNims: moderation.detectedNims,
+      extraNims: aiModeration.detectedNims,
     }).sanitizedText;
     const sanitizedDesc = sanitizeContent(deskripsi, {
       mode: maskMode,
-      extraNims: moderation.detectedNims,
+      extraNims: aiModeration.detectedNims,
     }).sanitizedText;
 
-    const initialStatus: PostStatus = !moderation.isSafe
+    const effectiveModeration = this.applySuspendedReviewOverride(aiModeration, authorStatus);
+    const effectiveBoosted = isBoosted && effectiveModeration.isSafe;
+    const initialStatus: PostStatus = !effectiveModeration.isSafe
       ? 'flagged'
-      : isBoosted
+      : effectiveBoosted
       ? 'pending_payment'
       : 'approved';
 
@@ -264,7 +298,7 @@ export class PostService {
       kategori: 'marketplace',
       teks_konten: sanitizedDesc,
       media_url: mediaUrl || null,
-      ai_score: moderation.aiScore,
+      ai_score: effectiveModeration.aiScore,
       status: initialStatus,
       is_boosted: false, // Hanya aktif setelah pembayaran settlement
       upvotes_count: 0,
@@ -276,10 +310,10 @@ export class PostService {
         kategori_barang: kategoriBarang,
         lokasi,
         status_barang: 'Tersedia',
-        moderation_flags: moderation.flags,
-        moderation_reason: moderation.reason,
-        moderation_engine: moderation.engine,
-        ...(isBoosted && moderation.isSafe
+        moderation_flags: effectiveModeration.flags,
+        moderation_reason: effectiveModeration.reason,
+        moderation_engine: effectiveModeration.engine,
+        ...(effectiveBoosted
           ? {
               boost_duration_days: durationDays,
               boost_price: calculateMarketplaceBoostPrice(durationDays),
@@ -289,7 +323,7 @@ export class PostService {
     });
 
     if (post.status === 'flagged') {
-      await this.recordAiFlagAuditLog(post, moderation);
+      await this.recordAiFlagAuditLog(post, effectiveModeration);
     }
 
     return post;
@@ -298,7 +332,7 @@ export class PostService {
   /**
    * Mengubah status postingan berbayar pending_payment menjadi postingan reguler gratis
    */
-  static async publishRegular(postId: string, userId: string): Promise<Post> {
+  static async publishRegular(postId: string, userId: string, authorStatus?: UserStatus): Promise<Post> {
     const post = await PostRepository.findById(postId);
     if (!post) {
       throw new Error('Postingan tidak ditemukan');
@@ -307,12 +341,18 @@ export class PostService {
       throw new Error('Anda tidak memiliki akses untuk mengubah postingan ini');
     }
     const updated = await PostRepository.update(postId, {
-      status: 'approved',
+      status: authorStatus === 'suspended' ? 'flagged' : 'approved',
       is_boosted: false,
       extra_meta: {
         is_superchat: false,
         boosted_at: null,
         boost_expires_at: null,
+        ...(authorStatus === 'suspended'
+          ? {
+              moderation_flags: ['akun_dalam_pantauan'],
+              moderation_reason: 'Akun dalam Mode Pantau Admin; kiriman masuk antrean moderasi.',
+            }
+          : {}),
       },
     });
     if (!updated) {
@@ -326,6 +366,7 @@ export class PostService {
    */
   static async createLostFound(input: {
     userId: string;
+    authorStatus?: UserStatus;
     judul: string;
     deskripsi: string;
     tipeLaporan: 'hilang' | 'ditemukan';
@@ -333,27 +374,29 @@ export class PostService {
     whatsapp: string;
     mediaUrl?: string;
   }): Promise<Post> {
-    const { userId, judul, deskripsi, tipeLaporan, lokasi, whatsapp, mediaUrl } = input;
-    const moderation = await AiModerationService.evaluateText(
+    const { userId, authorStatus, judul, deskripsi, tipeLaporan, lokasi, whatsapp, mediaUrl } = input;
+    const aiModeration = await AiModerationService.evaluateText(
       `${judul}\n${deskripsi}`
     );
-    const maskMode = moderation.isSafe ? 'partial' : 'full';
+    const maskMode = aiModeration.isSafe ? 'partial' : 'full';
     const sanitizedTitle = sanitizeContent(judul, {
       mode: maskMode,
-      extraNims: moderation.detectedNims,
+      extraNims: aiModeration.detectedNims,
     }).sanitizedText;
     const sanitizedDesc = sanitizeContent(deskripsi, {
       mode: maskMode,
-      extraNims: moderation.detectedNims,
+      extraNims: aiModeration.detectedNims,
     }).sanitizedText;
+
+    const effectiveModeration = this.applySuspendedReviewOverride(aiModeration, authorStatus);
 
     const post = await PostRepository.create({
       user_id: userId,
       kategori: 'lost_found',
       teks_konten: sanitizedDesc,
       media_url: mediaUrl || null,
-      ai_score: moderation.aiScore,
-      status: moderation.isSafe ? 'approved' : 'flagged',
+      ai_score: effectiveModeration.aiScore,
+      status: effectiveModeration.isSafe ? 'approved' : 'flagged',
       is_boosted: false,
       upvotes_count: 0,
       extra_meta: {
@@ -362,14 +405,14 @@ export class PostService {
         lokasi,
         whatsapp,
         is_resolved: false,
-        moderation_flags: moderation.flags,
-        moderation_reason: moderation.reason,
-        moderation_engine: moderation.engine,
+        moderation_flags: effectiveModeration.flags,
+        moderation_reason: effectiveModeration.reason,
+        moderation_engine: effectiveModeration.engine,
       }
     });
 
     if (post.status === 'flagged') {
-      await this.recordAiFlagAuditLog(post, moderation);
+      await this.recordAiFlagAuditLog(post, effectiveModeration);
     }
 
     return post;
@@ -419,8 +462,17 @@ export class PostService {
     postId: string,
     userId: string,
     rawContent: string,
-    parentId?: string | null
+    parentId?: string | null,
+    authorStatus?: UserStatus
   ): Promise<Comment> {
+    if (authorStatus === 'suspended') {
+      const err = new Error(
+        'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin sehingga fitur komentar dinonaktifkan sementara hingga status akun dipulihkan.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 403;
+      throw err;
+    }
+
     const cleanedContent = rawContent.replace(/^\[\[reply:[^\]]*\]\]\s*/i, '').trim();
     if (!cleanedContent) {
       const err = new Error('Komentar tidak boleh kosong') as Error & { statusCode?: number };

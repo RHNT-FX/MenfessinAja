@@ -10,6 +10,7 @@ import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
 import LostFoundCard from '@/components/lost-found/LostFoundCard.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
+import SuspendedNoticeBanner from '@/components/common/SuspendedNoticeBanner.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
@@ -220,6 +221,9 @@ async function handleSubmitReport() {
     });
 
     if (res.flagged) {
+      if (res.suspended_review) {
+        authStore.fetchCurrentUser();
+      }
       formNamaBarang.value = '';
       formLokasi.value = '';
       formWaktu.value = '';
@@ -489,6 +493,8 @@ function handleItemReported(postId: string) {
               <span>Saya kehilangan</span>
             </button>
           </div>
+
+          <SuspendedNoticeBanner v-if="authStore.isSuspended" compact class="mb-3.5" />
 
           <form @submit.prevent="handleSubmitReport" class="space-y-3.5 text-xs">
             <!-- Alert Banner jika ada error validasi -->

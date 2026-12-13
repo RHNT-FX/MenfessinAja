@@ -12,6 +12,7 @@ import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
 import MenfessCommentsModal, { type CommentModalPost } from '@/components/menfess/MenfessCommentsModal.vue';
 import MenfessComposerBar from '@/components/menfess/MenfessComposerBar.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
+import SuspendedNoticeBanner from '@/components/common/SuspendedNoticeBanner.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
 import { useAuthStore } from '@/stores/auth';
@@ -599,6 +600,9 @@ function handleOpenCreate() {
   composeResult.value = null;
   aiPreview.value = null;
   activeCheckout.value = null;
+  if (authStore.isSuspended) {
+    isSuperchatSelected.value = false;
+  }
   removeImage();
 }
 
@@ -660,23 +664,30 @@ async function handleSubmitPost() {
   try {
     // AI dievaluasi 1x saja di server saat tombol Kirim ditekan
     const submittedText = teksKonten.value;
+    const superchatChoice = authStore.isSuspended ? false : isSuperchatSelected.value;
     const res = await apiFetch('/api/posts/menfess', {
       method: 'POST',
       body: JSON.stringify({
         teks_konten: submittedText,
         media_url: imagePreview.value || undefined,
         category_pill: kategori.value,
-        is_superchat: isSuperchatSelected.value
+        is_superchat: superchatChoice
       })
     });
 
     if (res.flagged) {
       clearAutoCloseTimer();
+      if (res.suspended_review) {
+        authStore.fetchCurrentUser();
+      }
       aiPreview.value = buildAiResultFromPost(res, submittedText);
       composeResult.value = {
         success: true,
         flagged: true,
-        message: 'Konten Anda terdeteksi melanggar pedoman dan masuk antrean tinjauan admin. Anda dapat memperbaiki kalimat di atas lalu kirim ulang, atau tutup jendela ini.'
+        message: res.suspended_review
+          ? res.message ||
+            'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin. Kiriman disimpan dan menunggu tinjauan Admin sebelum tayang.'
+          : 'Konten Anda terdeteksi melanggar pedoman dan masuk antrean tinjauan admin. Anda dapat memperbaiki kalimat di atas lalu kirim ulang, atau tutup jendela ini.'
       };
       return;
     }
@@ -891,6 +902,9 @@ function handlePostReported(postId: string) {
           Cerita kecil, pertanyaan besar, dan hal-hal di sela kelas.
         </p>
       </div>
+
+      <!-- Banner Mode Pantau jika akun berstatus Flag (suspended) -->
+      <SuspendedNoticeBanner v-if="authStore.isSuspended" class="mb-4" />
 
       <!-- Komponen Pemicu Tulis Menfess (terpisah di components/menfess/MenfessComposerBar.vue) -->
       <MenfessComposerBar @open-create="handleOpenCreate" />
@@ -1276,6 +1290,8 @@ function handlePostReported(postId: string) {
 
         <!-- FORM TULIS MENFESS -->
         <div v-else class="space-y-4">
+          <SuspendedNoticeBanner v-if="authStore.isSuspended" compact />
+
           <!-- Info Box Doxxing -->
           <div class="border-l-4 border-primary bg-primary-soft p-3.5 text-xs text-ink leading-relaxed">
             <span class="font-bold text-primary block mb-0.5">Identitasmu tidak ikut tampil.</span>
@@ -1473,11 +1489,13 @@ function handlePostReported(postId: string) {
 
           <!-- Toggle Superchat Option -->
           <label
-            class="p-3.5 bg-primary-soft border border-primary/25 rounded-sm cursor-pointer hover:border-primary transition-all flex items-start gap-2.5 select-none"
+            class="p-3.5 bg-primary-soft border border-primary/25 rounded-sm transition-all flex items-start gap-2.5 select-none"
+            :class="authStore.isSuspended ? 'opacity-60 cursor-not-allowed pointer-events-none' : 'cursor-pointer hover:border-primary'"
           >
             <input
               type="checkbox"
               v-model="isSuperchatSelected"
+              :disabled="authStore.isSuspended"
               class="accent-primary mt-0.5 w-4 h-4 cursor-pointer"
             />
             <div class="text-xs flex-1">
@@ -1488,13 +1506,23 @@ function handlePostReported(postId: string) {
                 </span>
                 <span
                   class="text-[10px] font-bold px-2 py-0.5 rounded-xs"
-                  :class="isSuperchatSelected ? 'bg-primary text-white' : 'bg-surface text-primary border border-primary/20'"
+                  :class="isSuperchatSelected && !authStore.isSuspended ? 'bg-primary text-white' : 'bg-surface text-primary border border-primary/20'"
                 >
-                  {{ isSuperchatSelected ? 'Aktif · 24 Jam (Rp5.000)' : '+Rp5.000 · 24 Jam' }}
+                  {{
+                    authStore.isSuspended
+                      ? 'Dinonaktifkan'
+                      : isSuperchatSelected
+                      ? 'Aktif · 24 Jam (Rp5.000)'
+                      : '+Rp5.000 · 24 Jam'
+                  }}
                 </span>
               </div>
               <div class="text-ink-muted text-[11px] mt-0.5 leading-normal">
-                Disematkan di urutan teratas linimasa selama 24 jam, lalu otomatis kembali menjadi menfess biasa.
+                {{
+                  authStore.isSuspended
+                    ? 'Superchat tidak tersedia sementara selama akun dalam Mode Pantau.'
+                    : 'Disematkan di urutan teratas linimasa selama 24 jam, lalu otomatis kembali menjadi menfess biasa.'
+                }}
               </div>
             </div>
           </label>
@@ -1560,6 +1588,7 @@ function handlePostReported(postId: string) {
       :is-submitting="isSubmittingComment"
       :submit-error="commentSubmitError"
       :is-authenticated="authStore.isAuthenticated"
+      :is-suspended="authStore.isSuspended"
       :current-user-id="authStore.user?.id"
       @close="isCommentsOpen = false"
       @submit="submitComment"

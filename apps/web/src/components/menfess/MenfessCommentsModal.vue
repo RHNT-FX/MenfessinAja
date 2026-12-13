@@ -71,6 +71,7 @@ const props = defineProps<{
   isSubmitting: boolean;
   submitError: string;
   isAuthenticated: boolean;
+  isSuspended?: boolean;
   currentUserId?: string;
 }>();
 
@@ -609,7 +610,16 @@ watch(
 
         <!-- Form Komentar untuk Pengguna Terautentikasi -->
         <template v-if="isAuthenticated">
-          <div class="space-y-2">
+          <div
+            v-if="isSuspended"
+            class="bg-amber-50 border border-amber-300 text-amber-950 px-3.5 py-2.5 rounded-sm text-xs flex items-start gap-2"
+          >
+            <AlertTriangle class="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <span>
+              Fitur komentar dinonaktifkan sementara karena akunmu sedang dalam <strong>Mode Pantau (Flag)</strong> oleh Admin.
+            </span>
+          </div>
+          <div v-else class="space-y-2">
             <textarea
               ref="composerRef"
               v-model="draftText"

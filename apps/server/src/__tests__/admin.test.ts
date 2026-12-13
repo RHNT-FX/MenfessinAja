@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { PostRepository } from '../repositories/post.repository.js';
 import { adminRouter } from '../routes/admin.routes.js';
+import { postsRouter } from '../routes/posts.routes.js';
 import { AuthService } from '../services/auth.service.js';
 
 describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5, 4.8, 4.9)', () => {
@@ -13,6 +14,7 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
   beforeAll(async () => {
     app = new Hono();
     app.route('/api/admin', adminRouter);
+    app.route('/api/posts', postsRouter);
 
     // Login sebagai Admin
     const adminLogin = await AuthService.login({
@@ -251,6 +253,164 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
           turnstile_token: 'valid-test-token',
         })
       ).rejects.toThrow(/diblokir/);
+    });
+  });
+
+  describe('Mode Pantau / Soft Restriction untuk Akun Flagged (suspended)', () => {
+    it('menahan semua kiriman baru ke antrean Waiting dan menonaktifkan komentar sementara hingga akun dipulihkan', async () => {
+      const watchEmail = `watched_${Date.now()}@menfessinaja.ac.id`;
+      const regRes = await AuthService.register({
+        email: watchEmail,
+        password: 'password123',
+        turnstile_token: 'valid-test-token',
+      });
+      const watchedUserId = regRes.user.id;
+
+      // 1. Admin memberi Flag (suspended) ke akun
+      const flagRes = await app.request('/api/admin/users/flag', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          user_id: watchedUserId,
+          alasan: 'Konten mencurigakan berulang',
+        }),
+      });
+      expect(flagRes.status).toBe(200);
+      expect((await flagRes.json()).data.status).toBe('suspended');
+
+      // 2. Akun dalam Mode Pantau tetap bisa login & membaca linimasa
+      const watchedLogin = await AuthService.login({
+        email: watchEmail,
+        password: 'password123',
+        turnstile_token: 'valid-test-token',
+      });
+      expect(watchedLogin.user.status).toBe('suspended');
+      const watchedToken = watchedLogin.token;
+
+      // 3. Menfess, Marketplace, & Lost & Found yang bersih sekalipun otomatis ditahan ('flagged' -> Waiting)
+      const menfessRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${watchedToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Selamat pagi teman-teman kampus semangat UTS hari ini!',
+          category_pill: 'Curhat',
+          is_superchat: true,
+        }),
+      });
+      expect(menfessRes.status).toBe(202);
+      const menfessJson = await menfessRes.json();
+      expect(menfessJson.flagged).toBe(true);
+      expect(menfessJson.suspended_review).toBe(true);
+      expect(menfessJson.data.status).toBe('flagged');
+      expect(menfessJson.data.extra_meta.moderation_flags).toContain('akun_dalam_pantauan');
+
+      const marketRes = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${watchedToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Buku Algoritma Pemrograman',
+          deskripsi: 'Kondisi bagus masih rapi banget untuk semester awal',
+          harga: 45000,
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(marketRes.status).toBe(202);
+      const marketJson = await marketRes.json();
+      expect(marketJson.flagged).toBe(true);
+      expect(marketJson.suspended_review).toBe(true);
+      expect(marketJson.data.status).toBe('flagged');
+
+      const lfRes = await app.request('/api/posts/lost_found', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${watchedToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Botol Minum Biru',
+          deskripsi: 'Tertinggal di ruang kelas gedung E lantai 2 tadi pagi',
+          tipe_laporan: 'hilang',
+          lokasi: 'Gedung E Lt 2',
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(lfRes.status).toBe(202);
+      const lfJson = await lfRes.json();
+      expect(lfJson.flagged).toBe(true);
+      expect(lfJson.suspended_review).toBe(true);
+      expect(lfJson.data.status).toBe('flagged');
+
+      // Ketiganya muncul di bucket Waiting antrean moderasi admin
+      const queueRes = await app.request('/api/admin/posts/queue', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const queueData = (await queueRes.json()).data;
+      expect(queueData.waiting.some((p: any) => p.id === menfessJson.data.id)).toBe(true);
+      expect(queueData.waiting.some((p: any) => p.id === marketJson.data.id)).toBe(true);
+      expect(queueData.waiting.some((p: any) => p.id === lfJson.data.id)).toBe(true);
+
+      // 4. Komentar oleh akun suspended ditolak 403
+      const commentRes = await app.request('/api/posts/10000000-0000-0000-0000-000000000001/comments', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${watchedToken}`,
+        },
+        body: JSON.stringify({
+          isi_komentar: 'Halo izin komentar ya',
+        }),
+      });
+      expect(commentRes.status).toBe(403);
+
+      // 5. Setelah Admin memulihkan akun (unban), user bisa langsung tayang menfess & komentar normal
+      const restoreRes = await app.request('/api/admin/users/unban', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ user_id: watchedUserId }),
+      });
+      expect(restoreRes.status).toBe(200);
+      expect((await restoreRes.json()).data.status).toBe('active');
+
+      const restoredPostRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${watchedToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Terima kasih admin, semangat kuliah semuanya!',
+          category_pill: 'Curhat',
+        }),
+      });
+      expect(restoredPostRes.status).toBe(201);
+      expect((await restoredPostRes.json()).data.status).toBe('approved');
+
+      const restoredCommentRes = await app.request(
+        '/api/posts/10000000-0000-0000-0000-000000000001/comments',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${watchedToken}`,
+          },
+          body: JSON.stringify({
+            isi_komentar: 'Sekarang komentar sudah aktif lagi!',
+          }),
+        }
+      );
+      expect(restoredCommentRes.status).toBe(201);
     });
   });
 });

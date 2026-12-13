@@ -10,6 +10,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => Boolean(token.value && user.value));
   const isAdmin = computed(() => user.value?.role === 'admin');
+  const isSuspended = computed(() => user.value?.status === 'suspended');
 
   function setAuth(newUser: User, newToken: string) {
     user.value = newUser;
@@ -227,6 +228,7 @@ export const useAuthStore = defineStore('auth', () => {
     isLoading,
     isAuthenticated,
     isAdmin,
+    isSuspended,
     login,
     requestRegisterOtp,
     register,

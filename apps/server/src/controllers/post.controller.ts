@@ -142,6 +142,7 @@ export class PostController {
 
       const result = await PostService.createMenfess({
         userId: user.id,
+        authorStatus: user.status,
         teksKonten: teks_konten,
         mediaUrl,
         categoryPill,
@@ -159,10 +160,14 @@ export class PostController {
       };
 
       if (result.wasFlagged) {
+        const isSuspendedReview = user.status === 'suspended';
         return c.json({
           success: true,
           flagged: true,
-          message: 'Menfess Anda terdeteksi memerlukan moderasi dan sedang ditinjau oleh admin.',
+          suspended_review: isSuspendedReview,
+          message: isSuspendedReview
+            ? 'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin. Kiriman berhasil disimpan dan masuk antrean moderasi (Waiting) untuk ditinjau terlebih dahulu.'
+            : 'Menfess Anda terdeteksi memerlukan moderasi dan sedang ditinjau oleh admin.',
           data: result.post,
           sanitization: result.sanitization,
           moderation: moderationMeta,
@@ -200,6 +205,7 @@ export class PostController {
 
       const post = await PostService.createMarketplace({
         userId: user.id,
+        authorStatus: user.status,
         judul: String(body.judul),
         deskripsi: String(body.deskripsi),
         harga: Number(body.harga),
@@ -213,10 +219,14 @@ export class PostController {
       });
 
       if (post.status === 'flagged') {
+        const isSuspendedReview = user.status === 'suspended';
         return c.json({
           success: true,
           flagged: true,
-          message: 'Iklan barang Anda terdeteksi memerlukan peninjauan moderator sebelum ditayangkan.',
+          suspended_review: isSuspendedReview,
+          message: isSuspendedReview
+            ? 'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin. Kiriman berhasil disimpan dan masuk antrean moderasi (Waiting) untuk ditinjau terlebih dahulu.'
+            : 'Iklan barang Anda terdeteksi memerlukan peninjauan moderator sebelum ditayangkan.',
           data: post
         }, 202);
       }
@@ -258,6 +268,7 @@ export class PostController {
 
       const post = await PostService.createLostFound({
         userId: user.id,
+        authorStatus: user.status,
         judul: String(body.judul),
         deskripsi: String(body.deskripsi),
         tipeLaporan: body.tipe_laporan === 'hilang' ? 'hilang' : 'ditemukan',
@@ -267,10 +278,14 @@ export class PostController {
       });
 
       if (post.status === 'flagged') {
+        const isSuspendedReview = user.status === 'suspended';
         return c.json({
           success: true,
           flagged: true,
-          message: 'Laporan Anda memerlukan peninjauan moderator sebelum ditayangkan.',
+          suspended_review: isSuspendedReview,
+          message: isSuspendedReview
+            ? 'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin. Kiriman berhasil disimpan dan masuk antrean moderasi (Waiting) untuk ditinjau terlebih dahulu.'
+            : 'Laporan Anda memerlukan peninjauan moderator sebelum ditayangkan.',
           data: post
         }, 202);
       }
@@ -297,7 +312,7 @@ export class PostController {
         return c.json({ success: false, error: 'Otentikasi diperlukan' }, 401);
       }
       const id = c.req.param('id') || '';
-      const post = await PostService.publishRegular(id, String(user.id));
+      const post = await PostService.publishRegular(id, String(user.id), user.status);
       return c.json({
         success: true,
         message: 'Postingan berhasil diterbitkan sebagai postingan reguler.',
@@ -406,7 +421,8 @@ export class PostController {
         postId,
         user.id,
         parseResult.data.isi_komentar,
-        parseResult.data.parent_id ?? null
+        parseResult.data.parent_id ?? null,
+        user.status
       );
 
       return c.json({

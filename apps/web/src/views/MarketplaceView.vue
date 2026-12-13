@@ -11,6 +11,7 @@ import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
 import MarketplaceDetailPanel from '@/components/marketplace/MarketplaceDetailPanel.vue';
 import MarketplaceProductCard from '@/components/marketplace/MarketplaceProductCard.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
+import SuspendedNoticeBanner from '@/components/common/SuspendedNoticeBanner.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
@@ -504,6 +505,7 @@ async function handleCreateProduct() {
   try {
     const chosenDays = clampBoostDays(boostDurationDays.value, 1);
     const chosenBoostPrice = calculateMarketplaceBoostPrice(chosenDays);
+    const effectiveBoosted = authStore.isSuspended ? false : isBoostedSelected.value;
 
     const conditionLabel = formCondition.value === 'baru' ? 'Barang Baru' : 'Barang Bekas';
 
@@ -518,13 +520,16 @@ async function handleCreateProduct() {
         lokasi: formLocation.value || 'Sekitar kampus',
         deskripsi: formDesc.value,
         media_url: imagePreview.value || undefined,
-        is_boosted: isBoostedSelected.value,
-        boost_days: isBoostedSelected.value ? chosenDays : undefined,
+        is_boosted: effectiveBoosted,
+        boost_days: effectiveBoosted ? chosenDays : undefined,
         turnstile_token: turnstileToken.value
       })
     });
 
     if (res.flagged) {
+      if (res.suspended_review) {
+        authStore.fetchCurrentUser();
+      }
       closeCreateModal(false);
       alert(
         res.message ||
@@ -921,6 +926,8 @@ function formatRupiah(num: number) {
         </div>
 
         <form v-else @submit.prevent="handleCreateProduct" class="space-y-3.5 text-xs">
+          <SuspendedNoticeBanner v-if="authStore.isSuspended" compact />
+
           <!-- Alert Banner jika ada error validasi -->
           <div v-if="formError" class="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-sm">
             {{ formError }}
@@ -1062,7 +1069,7 @@ function formatRupiah(num: number) {
           </div>
 
           <!-- Boost Listing Checkbox + Always-Visible Draggable Duration Slider (1 - 15 Hari) -->
-          <div class="p-3.5 bg-primary-soft border border-primary/25 rounded-sm space-y-3">
+          <div v-if="!authStore.isSuspended" class="p-3.5 bg-primary-soft border border-primary/25 rounded-sm space-y-3">
             <label class="flex items-start gap-2.5 cursor-pointer select-none">
               <input v-model="isBoostedSelected" type="checkbox" class="accent-primary mt-0.5 w-4 h-4 cursor-pointer" />
               <div class="text-xs flex-1">
