@@ -198,7 +198,12 @@ export class PostService {
   /**
    * Menghapus postingan oleh pemiliknya atau admin
    */
-  static async deletePost(postId: string, userId: string, role?: string): Promise<boolean> {
+  static async deletePost(
+    postId: string,
+    userId: string,
+    role?: string,
+    userEmail?: string
+  ): Promise<boolean> {
     const post = await PostRepository.findById(postId);
     if (!post) {
       const err = new Error('Postingan tidak ditemukan') as Error & { statusCode?: number };
@@ -220,6 +225,13 @@ export class PostService {
       err.statusCode = role === 'admin' ? 400 : 403;
       throw err;
     }
+    if (post.status === 'deleted') {
+      const err = new Error('Postingan ini sudah dihapus sebelumnya.') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 400;
+      throw err;
+    }
     if (!isOwner && role === 'admin' && !['approved', 'resolved', 'sold'].includes(post.status)) {
       const err = new Error(
         'Hanya kiriman publik yang sudah ditayangkan yang dapat dihapus oleh admin.'
@@ -227,7 +239,28 @@ export class PostService {
       err.statusCode = 400;
       throw err;
     }
-    return PostRepository.delete(postId);
+
+    // Draf pembayaran QRIS yang dibatalkan tetap dihapus keras agar tidak memenuhi arsip Terhapus
+    if (post.status === 'pending_payment') {
+      return PostRepository.delete(postId);
+    }
+
+    await PostRepository.update(postId, {
+      status: 'deleted',
+      is_boosted: false,
+      extra_meta: {
+        deleted_at: new Date().toISOString(),
+        deleted_by: isOwner ? 'owner' : 'admin',
+        deleted_by_id: userId,
+        ...(userEmail ? { deleted_by_email: userEmail } : {}),
+        deleted_reason: isOwner
+          ? 'Dihapus oleh pemilik kiriman'
+          : 'Dihapus oleh Administrator',
+        deleted_from_status: post.status,
+        pending_report_review: false,
+      },
+    });
+    return true;
   }
 
   /**

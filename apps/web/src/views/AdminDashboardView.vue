@@ -64,7 +64,7 @@ const activeSection = ref<AdminSection>(
 );
 const activeQueueStatusTab = ref<'waiting' | 'approved' | 'rejected'>('waiting');
 const activeCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
-const activeStatusFilter = ref<'semua' | 'waiting' | 'approved' | 'flagged' | 'rejected' | 'resolved'>('semua');
+const activeStatusFilter = ref<'semua' | 'waiting' | 'approved' | 'flagged' | 'rejected' | 'resolved' | 'deleted'>('semua');
 const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>('semua');
 const activeLogDecisionFilter = ref<'semua' | 'approve' | 'flagged_ai' | 'reject'>('semua');
 const activeTxnStatusFilter = ref<'semua' | 'settlement' | 'pending' | 'failed'>('semua');
@@ -456,7 +456,7 @@ async function handleDeletePost(post: AdminPost) {
   }
 
   const alasan = window.prompt(
-    `Apakah Anda yakin ingin menghapus postingan ini secara permanen?\nID: ${post.id}\n\nMasukkan alasan penghapusan:`,
+    `Apakah Anda yakin ingin menghapus postingan ini dari linimasa publik dan memindahkannya ke kategori Terhapus?\nID: ${post.id}\n\nMasukkan alasan penghapusan:`,
     'Pelanggaran pedoman komunitas'
   );
   if (alasan === null) return; // User cancel
@@ -469,7 +469,7 @@ async function handleDeletePost(post: AdminPost) {
     });
 
     if (res.success) {
-      showFeedback('danger', `✓ Postingan [${post.id.slice(0, 8)}] berhasil dihapus secara permanen.`);
+      showFeedback('danger', `✓ Postingan [${post.id.slice(0, 8)}] berhasil dihapus dari linimasa dan dipindahkan ke kategori Terhapus.`);
       allPosts.value = allPosts.value.filter((p) => p.id !== post.id);
       flaggedPosts.value = flaggedPosts.value.filter((p) => p.id !== post.id);
       approvedQueuePosts.value = approvedQueuePosts.value.filter((p) => p.id !== post.id);
@@ -1097,7 +1097,7 @@ function formatTime(isoStr: string) {
           <div class="flex items-center gap-1.5 text-[11px] overflow-x-auto">
             <span class="text-ink-muted font-semibold mr-1">Status:</span>
             <button
-              v-for="st in ['semua', 'waiting', 'approved', 'flagged', 'rejected', 'resolved']"
+              v-for="st in ['semua', 'waiting', 'approved', 'flagged', 'rejected', 'resolved', 'deleted']"
               :key="st"
               @click="activeStatusFilter = st as any"
               class="px-2 py-0.5 rounded-xs capitalize font-medium transition-colors border"
@@ -1107,7 +1107,7 @@ function formatTime(isoStr: string) {
                   : 'bg-surface text-ink-muted border-border hover:text-ink'
               "
             >
-              {{ st === 'semua' ? 'Semua' : st === 'waiting' ? 'Waiting' : st }}
+              {{ st === 'semua' ? 'Semua' : st === 'waiting' ? 'Waiting' : st === 'deleted' ? 'Terhapus' : st }}
             </button>
           </div>
         </div>
@@ -1157,10 +1157,11 @@ function formatTime(isoStr: string) {
                     post.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : '',
                     post.status === 'flagged' ? 'bg-amber-100 text-amber-800' : '',
                     post.status === 'rejected' ? 'bg-red-100 text-red-800' : '',
-                    post.status === 'resolved' ? 'bg-slate-200 text-slate-700' : ''
+                    post.status === 'resolved' || post.status === 'sold' ? 'bg-slate-200 text-slate-700' : '',
+                    post.status === 'deleted' ? 'bg-zinc-200 text-zinc-700 border border-zinc-300' : ''
                   ]"
                 >
-                  {{ post.status }}
+                  {{ post.status === 'deleted' ? 'Terhapus' : post.status }}
                 </span>
 
                 <!-- Waiting Review Badge -->
@@ -1278,6 +1279,25 @@ function formatTime(isoStr: string) {
                   <span class="text-ink">{{ post.extra_meta.tanggal_kejadian }}</span>
                 </div>
               </div>
+
+              <!-- Info Penghapusan (khusus status Terhapus) -->
+              <div
+                v-if="post.status === 'deleted'"
+                class="p-2.5 bg-zinc-100 border border-zinc-300 rounded-xs text-[11px] text-zinc-800 space-y-1"
+              >
+                <div class="font-bold">
+                  {{ post.extra_meta?.deleted_by === 'owner' ? 'Dihapus oleh Pemilik' : 'Dihapus oleh Admin' }}
+                  <span v-if="post.extra_meta?.deleted_by_email" class="font-normal text-zinc-600">
+                    ({{ post.extra_meta.deleted_by_email }})
+                  </span>
+                </div>
+                <div v-if="post.extra_meta?.deleted_reason" class="text-zinc-700">
+                  Alasan: {{ post.extra_meta.deleted_reason }}
+                </div>
+                <div v-if="post.extra_meta?.deleted_at" class="text-zinc-500 font-mono text-[10px]">
+                  Waktu hapus: {{ formatTime(String(post.extra_meta.deleted_at)) }}
+                </div>
+              </div>
             </div>
 
             <!-- Card Actions Bar -->
@@ -1302,7 +1322,7 @@ function formatTime(isoStr: string) {
                   @click="handleDeletePost(post)"
                   :disabled="isProcessing"
                   class="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-sm font-semibold text-[11px] flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                  title="Hapus postingan ACC ini secara permanen"
+                  title="Hapus postingan ACC ini dan pindahkan ke kategori Terhapus"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                   <span>Hapus Kiriman</span>
@@ -1778,7 +1798,7 @@ function formatTime(isoStr: string) {
                   @click="handleDeletePost(selectedPost)"
                   :disabled="isProcessing"
                   class="w-full px-3 py-2 bg-red-600 text-white hover:bg-red-700 text-xs font-semibold rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
-                  title="Hapus kiriman ACC ini permanen"
+                  title="Hapus kiriman ACC ini dan pindahkan ke kategori Terhapus"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                   <span>Hapus Kiriman</span>

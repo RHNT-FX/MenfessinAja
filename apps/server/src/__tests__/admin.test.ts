@@ -509,5 +509,113 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
       expect(marketIds).toContain(reportedMarket.id);
       expect(marketIds).not.toContain(flaggedMenfess.id);
     });
+
+    it('soft-delete memindahkan kiriman yang dihapus Admin atau Pemilik ke status=deleted (Terhapus) dan mengecualikannya dari Semua & linimasa', async () => {
+      const adminTarget = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Kiriman ACC yang akan dihapus admin ke kategori Terhapus',
+        media_url: null,
+        ai_score: 0.05,
+        status: 'approved',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat' },
+      });
+
+      const delAdminRes = await app.request(`/api/admin/posts/${adminTarget.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ alasan: 'Soft delete admin test' }),
+      });
+      expect(delAdminRes.status).toBe(200);
+
+      // Tidak muncul di status=all maupun feed publik, tetapi muncul di status=deleted
+      const allPostsRes = await app.request('/api/admin/posts?kategori=all&status=all&limit=100', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(allPostsRes.status).toBe(200);
+      const allPostsIds = (await allPostsRes.json()).data.posts.map((p: any) => p.id);
+      expect(allPostsIds).not.toContain(adminTarget.id);
+
+      const publicRes = await app.request('/api/posts?kategori=menfess&limit=100');
+      expect(publicRes.status).toBe(200);
+      const publicIds = (await publicRes.json()).data.items.map((p: any) => p.id);
+      expect(publicIds).not.toContain(adminTarget.id);
+
+      const deletedRes = await app.request('/api/admin/posts?kategori=all&status=deleted&limit=100', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(deletedRes.status).toBe(200);
+      const deletedPosts = (await deletedRes.json()).data.posts;
+      const adminDeletedEntry = deletedPosts.find((p: any) => p.id === adminTarget.id);
+      expect(adminDeletedEntry).toBeDefined();
+      expect(adminDeletedEntry.status).toBe('deleted');
+      expect(adminDeletedEntry.extra_meta?.deleted_by).toBe('admin');
+
+      // Tidak dapat dihapus ulang maupun dimoderasi ulang
+      const reDeleteRes = await app.request(`/api/admin/posts/${adminTarget.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(reDeleteRes.status).toBe(400);
+
+      const reModerateRes = await app.request('/api/admin/posts/moderate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          post_id: adminTarget.id,
+          keputusan: 'approve',
+          alasan: 'Coba moderasi kiriman terhapus',
+        }),
+      });
+      expect(reModerateRes.status).toBe(400);
+
+      // Soft-delete oleh pemilik kiriman juga masuk ke status=deleted dan hilang dari GET /api/posts/me
+      const ownerTarget = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Kiriman ACC pemilik yang dihapus mandiri',
+        media_url: null,
+        ai_score: 0.04,
+        status: 'approved',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat' },
+      });
+
+      const delOwnerRes = await app.request(`/api/posts/${ownerTarget.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(delOwnerRes.status).toBe(200);
+
+      const publicAfterOwnerRes = await app.request('/api/posts?kategori=menfess&limit=100');
+      const publicAfterOwnerIds = (await publicAfterOwnerRes.json()).data.items.map((p: any) => p.id);
+      expect(publicAfterOwnerIds).not.toContain(ownerTarget.id);
+
+      const myPostsRes = await app.request('/api/posts/me', {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(myPostsRes.status).toBe(200);
+      const myPostIds = (await myPostsRes.json()).data.items.map((p: any) => p.id);
+      expect(myPostIds).not.toContain(ownerTarget.id);
+
+      const deletedAfterOwnerRes = await app.request(
+        '/api/admin/posts?kategori=all&status=deleted&limit=100',
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      const deletedAfterOwnerPosts = (await deletedAfterOwnerRes.json()).data.posts;
+      const ownerDeletedEntry = deletedAfterOwnerPosts.find((p: any) => p.id === ownerTarget.id);
+      expect(ownerDeletedEntry).toBeDefined();
+      expect(ownerDeletedEntry.status).toBe('deleted');
+      expect(ownerDeletedEntry.extra_meta?.deleted_by).toBe('owner');
+    });
   });
 });

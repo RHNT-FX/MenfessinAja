@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { PostRepository } from '../repositories/post.repository.js';
 import { postsRouter } from '../routes/posts.routes.js';
 import { AdminService } from '../services/admin.service.js';
 import { AuthService } from '../services/auth.service.js';
@@ -929,6 +930,7 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
         headers: { Authorization: `Bearer ${adminLogin.token}` },
       });
       expect(delDraftRes.status).toBe(200);
+      expect(await PostRepository.findById(draftPost.id)).toBeNull();
     });
   });
 });

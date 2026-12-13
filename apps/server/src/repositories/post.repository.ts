@@ -269,16 +269,21 @@ export class PostRepository {
           .select(selectStr, { count: 'exact' });
 
         if (authorId) {
-          query = query.eq('user_id', authorId).neq('status', 'pending_payment');
+          query = query
+            .eq('user_id', authorId)
+            .neq('status', 'pending_payment')
+            .neq('status', 'deleted');
         }
         if (kategori && kategori !== 'all') {
           query = query.eq('kategori', kategori);
         }
         if (statuses && statuses.length > 0) {
           query = query.in('status', statuses);
-        } else if (status && status !== 'all') {
+        } else if (status === 'all') {
+          query = query.neq('status', 'deleted');
+        } else if (status) {
           query = query.eq('status', status);
-        } else if (!status) {
+        } else {
           query = query.eq('status', 'approved');
         }
 
@@ -385,7 +390,10 @@ export class PostRepository {
 
     if (authorId) {
       allPosts = allPosts.filter(
-        (p) => p.user_id === authorId && p.status !== 'pending_payment'
+        (p) =>
+          p.user_id === authorId &&
+          p.status !== 'pending_payment' &&
+          p.status !== 'deleted'
       );
     }
 
@@ -397,9 +405,11 @@ export class PostRepository {
     // Filter status
     if (statuses && statuses.length > 0) {
       allPosts = allPosts.filter((p) => statuses.includes(p.status));
-    } else if (status && status !== 'all') {
+    } else if (status === 'all') {
+      allPosts = allPosts.filter((p) => p.status !== 'deleted');
+    } else if (status) {
       allPosts = allPosts.filter((p) => p.status === status);
-    } else if (!status) {
+    } else {
       allPosts = allPosts.filter((p) => p.status === 'approved');
     }
 

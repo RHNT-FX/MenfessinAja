@@ -10,7 +10,7 @@ interface User {
     created_at: string;
 }
 type PostCategory = 'menfess' | 'marketplace' | 'lost_found';
-type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold' | 'pending_payment';
+type PostStatus = 'approved' | 'flagged' | 'rejected' | 'resolved' | 'sold' | 'pending_payment' | 'deleted';
 interface PostUserReport {
     user_id: string;
     user_email?: string;
@@ -59,6 +59,7 @@ interface Comment {
     id: string;
     post_id: string;
     user_id: string;
+    parent_id?: string | null;
     isi_komentar: string;
     created_at: string;
 }
@@ -81,8 +82,8 @@ interface Transaction {
 interface ModerationLog {
     id: string;
     admin_id: string;
-    post_id: string;
-    keputusan: 'approve' | 'reject';
+    post_id: string | null;
+    keputusan: 'approve' | 'reject' | 'flagged_ai';
     alasan?: string;
     created_at: string;
 }
@@ -100,18 +101,37 @@ interface PaginatedResponse<T> {
     has_more: boolean;
 }
 
+declare const RequestRegisterOtpSchema: z.ZodObject<{
+    email: z.ZodString;
+    turnstile_token: z.ZodOptional<z.ZodString>;
+    previous_otp_token: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    email: string;
+    turnstile_token?: string | undefined;
+    previous_otp_token?: string | undefined;
+}, {
+    email: string;
+    turnstile_token?: string | undefined;
+    previous_otp_token?: string | undefined;
+}>;
 declare const RegisterSchema: z.ZodObject<{
     email: z.ZodString;
     password: z.ZodString;
-    turnstile_token: z.ZodString;
+    turnstile_token: z.ZodDefault<z.ZodOptional<z.ZodString>>;
+    otp_code: z.ZodOptional<z.ZodString>;
+    otp_token: z.ZodOptional<z.ZodString>;
 }, "strip", z.ZodTypeAny, {
     email: string;
-    password: string;
     turnstile_token: string;
+    password: string;
+    otp_code?: string | undefined;
+    otp_token?: string | undefined;
 }, {
     email: string;
     password: string;
-    turnstile_token: string;
+    turnstile_token?: string | undefined;
+    otp_code?: string | undefined;
+    otp_token?: string | undefined;
 }>;
 declare const LoginSchema: z.ZodObject<{
     email: z.ZodString;
@@ -119,15 +139,47 @@ declare const LoginSchema: z.ZodObject<{
     turnstile_token: z.ZodString;
 }, "strip", z.ZodTypeAny, {
     email: string;
-    password: string;
     turnstile_token: string;
+    password: string;
 }, {
     email: string;
-    password: string;
     turnstile_token: string;
+    password: string;
 }>;
+declare const RequestPasswordResetOtpSchema: z.ZodObject<{
+    email: z.ZodString;
+    turnstile_token: z.ZodOptional<z.ZodString>;
+    previous_otp_token: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    email: string;
+    turnstile_token?: string | undefined;
+    previous_otp_token?: string | undefined;
+}, {
+    email: string;
+    turnstile_token?: string | undefined;
+    previous_otp_token?: string | undefined;
+}>;
+declare const ResetPasswordSchema: z.ZodObject<{
+    email: z.ZodString;
+    otp_code: z.ZodString;
+    otp_token: z.ZodString;
+    new_password: z.ZodString;
+}, "strip", z.ZodTypeAny, {
+    email: string;
+    otp_code: string;
+    otp_token: string;
+    new_password: string;
+}, {
+    email: string;
+    otp_code: string;
+    otp_token: string;
+    new_password: string;
+}>;
+type RequestRegisterOtpInput = z.infer<typeof RequestRegisterOtpSchema>;
 type RegisterInput = z.infer<typeof RegisterSchema>;
 type LoginInput = z.infer<typeof LoginSchema>;
+type RequestPasswordResetOtpInput = z.infer<typeof RequestPasswordResetOtpSchema>;
+type ResetPasswordInput = z.infer<typeof ResetPasswordSchema>;
 declare const CreateMenfessSchema: z.ZodObject<{
     teks_konten: z.ZodString;
 }, "strip", z.ZodTypeAny, {
@@ -181,10 +233,13 @@ declare const CreateLostFoundSchema: z.ZodObject<{
 }>;
 declare const CreateCommentSchema: z.ZodObject<{
     isi_komentar: z.ZodString;
+    parent_id: z.ZodNullable<z.ZodOptional<z.ZodString>>;
 }, "strip", z.ZodTypeAny, {
     isi_komentar: string;
+    parent_id?: string | null | undefined;
 }, {
     isi_komentar: string;
+    parent_id?: string | null | undefined;
 }>;
 declare const REPORT_REASON_CATEGORIES: readonly ["doxxing", "ujaran_kebencian", "penipuan_spam", "konten_tidak_pantas", "lainnya"];
 type ReportReasonCategory = (typeof REPORT_REASON_CATEGORIES)[number];
@@ -313,4 +368,4 @@ declare function isPostBoostActive(post: BoostCheckTarget | null | undefined, no
  */
 declare function formatRemainingBoostTime(post: BoostCheckTarget | null | undefined, nowMs?: number): string;
 
-export { type ApiResponse, BanUserSchema, type BoostCheckTarget, CheckoutTransactionSchema, type Comment, CreateCommentSchema, CreateLostFoundSchema, CreateMarketplaceSchema, CreateMenfessSchema, DAY_MS, DeletePostSchema, FlagUserSchema, HOUR_MS, type LoginInput, LoginSchema, MARKETPLACE_BOOST_MAX_DAYS, MARKETPLACE_BOOST_MAX_PRICE, MARKETPLACE_BOOST_MIN_DAYS, MARKETPLACE_BOOST_MIN_PRICE, MINUTE_MS, ModeratePostSchema, type ModerationLog, type PaginatedResponse, type Post, type PostCategory, type PostExtraMeta, type PostStatus, type PostUserReport, REPORT_REASON_CATEGORIES, type RegisterInput, RegisterSchema, ReportPostSchema, type ReportReasonCategory, SUPERCHAT_DURATION_DAYS, SUPERCHAT_PRICE, type Transaction, type TransactionStatus, UnbanUserSchema, type User, type UserRole, type UserStatus, calculateMarketplaceBoostDiscount, calculateMarketplaceBoostPrice, clampBoostDays, computeBoostExpiresAt, formatRemainingBoostTime, getEffectiveBoostExpiresMs, isPostBoostActive };
+export { type ApiResponse, BanUserSchema, type BoostCheckTarget, CheckoutTransactionSchema, type Comment, CreateCommentSchema, CreateLostFoundSchema, CreateMarketplaceSchema, CreateMenfessSchema, DAY_MS, DeletePostSchema, FlagUserSchema, HOUR_MS, type LoginInput, LoginSchema, MARKETPLACE_BOOST_MAX_DAYS, MARKETPLACE_BOOST_MAX_PRICE, MARKETPLACE_BOOST_MIN_DAYS, MARKETPLACE_BOOST_MIN_PRICE, MINUTE_MS, ModeratePostSchema, type ModerationLog, type PaginatedResponse, type Post, type PostCategory, type PostExtraMeta, type PostStatus, type PostUserReport, REPORT_REASON_CATEGORIES, type RegisterInput, RegisterSchema, ReportPostSchema, type ReportReasonCategory, type RequestPasswordResetOtpInput, RequestPasswordResetOtpSchema, type RequestRegisterOtpInput, RequestRegisterOtpSchema, type ResetPasswordInput, ResetPasswordSchema, SUPERCHAT_DURATION_DAYS, SUPERCHAT_PRICE, type Transaction, type TransactionStatus, UnbanUserSchema, type User, type UserRole, type UserStatus, calculateMarketplaceBoostDiscount, calculateMarketplaceBoostPrice, clampBoostDays, computeBoostExpiresAt, formatRemainingBoostTime, getEffectiveBoostExpiresMs, isPostBoostActive };

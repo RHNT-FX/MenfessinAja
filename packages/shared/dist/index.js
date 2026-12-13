@@ -1,14 +1,32 @@
 // src/schemas/index.ts
 import { z } from "zod";
+var RequestRegisterOtpSchema = z.object({
+  email: z.string().trim().email("Format email tidak valid"),
+  turnstile_token: z.string().optional(),
+  previous_otp_token: z.string().optional()
+});
 var RegisterSchema = z.object({
-  email: z.string().email("Format email tidak valid"),
+  email: z.string().trim().email("Format email tidak valid"),
   password: z.string().min(6, "Password minimal 6 karakter"),
-  turnstile_token: z.string().min(1, "Validasi Turnstile anti-bot wajib diisi")
+  turnstile_token: z.string().optional().default(""),
+  otp_code: z.string().trim().regex(/^\d{6}$/, "Kode OTP harus 6 digit angka").optional(),
+  otp_token: z.string().optional()
 });
 var LoginSchema = z.object({
   email: z.string().email("Format email tidak valid"),
   password: z.string().min(1, "Password wajib diisi"),
   turnstile_token: z.string().min(1, "Validasi Turnstile anti-bot wajib diisi")
+});
+var RequestPasswordResetOtpSchema = z.object({
+  email: z.string().trim().email("Format email tidak valid"),
+  turnstile_token: z.string().optional(),
+  previous_otp_token: z.string().optional()
+});
+var ResetPasswordSchema = z.object({
+  email: z.string().trim().email("Format email tidak valid"),
+  otp_code: z.string().trim().regex(/^\d{6}$/, "Kode OTP harus 6 digit angka"),
+  otp_token: z.string().min(1, "Sesi verifikasi OTP wajib disertakan"),
+  new_password: z.string().min(6, "Kata sandi baru minimal 6 karakter")
 });
 var CreateMenfessSchema = z.object({
   teks_konten: z.string().min(5, "Menfess minimal 5 karakter").max(2e3, "Menfess maksimal 2000 karakter")
@@ -30,7 +48,8 @@ var CreateLostFoundSchema = z.object({
   media_url: z.string().url().optional().nullable()
 });
 var CreateCommentSchema = z.object({
-  isi_komentar: z.string().min(1, "Komentar tidak boleh kosong").max(1e3, "Komentar maksimal 1000 karakter")
+  isi_komentar: z.string().min(1, "Komentar tidak boleh kosong").max(1e3, "Komentar maksimal 1000 karakter"),
+  parent_id: z.string().uuid("ID komentar yang dibalas tidak valid").optional().nullable()
 });
 var REPORT_REASON_CATEGORIES = [
   "doxxing",
@@ -166,6 +185,9 @@ export {
   REPORT_REASON_CATEGORIES,
   RegisterSchema,
   ReportPostSchema,
+  RequestPasswordResetOtpSchema,
+  RequestRegisterOtpSchema,
+  ResetPasswordSchema,
   SUPERCHAT_DURATION_DAYS,
   SUPERCHAT_PRICE,
   UnbanUserSchema,

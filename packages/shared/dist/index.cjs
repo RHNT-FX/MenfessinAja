@@ -40,6 +40,9 @@ __export(index_exports, {
   REPORT_REASON_CATEGORIES: () => REPORT_REASON_CATEGORIES,
   RegisterSchema: () => RegisterSchema,
   ReportPostSchema: () => ReportPostSchema,
+  RequestPasswordResetOtpSchema: () => RequestPasswordResetOtpSchema,
+  RequestRegisterOtpSchema: () => RequestRegisterOtpSchema,
+  ResetPasswordSchema: () => ResetPasswordSchema,
   SUPERCHAT_DURATION_DAYS: () => SUPERCHAT_DURATION_DAYS,
   SUPERCHAT_PRICE: () => SUPERCHAT_PRICE,
   UnbanUserSchema: () => UnbanUserSchema,
@@ -55,15 +58,33 @@ module.exports = __toCommonJS(index_exports);
 
 // src/schemas/index.ts
 var import_zod = require("zod");
+var RequestRegisterOtpSchema = import_zod.z.object({
+  email: import_zod.z.string().trim().email("Format email tidak valid"),
+  turnstile_token: import_zod.z.string().optional(),
+  previous_otp_token: import_zod.z.string().optional()
+});
 var RegisterSchema = import_zod.z.object({
-  email: import_zod.z.string().email("Format email tidak valid"),
+  email: import_zod.z.string().trim().email("Format email tidak valid"),
   password: import_zod.z.string().min(6, "Password minimal 6 karakter"),
-  turnstile_token: import_zod.z.string().min(1, "Validasi Turnstile anti-bot wajib diisi")
+  turnstile_token: import_zod.z.string().optional().default(""),
+  otp_code: import_zod.z.string().trim().regex(/^\d{6}$/, "Kode OTP harus 6 digit angka").optional(),
+  otp_token: import_zod.z.string().optional()
 });
 var LoginSchema = import_zod.z.object({
   email: import_zod.z.string().email("Format email tidak valid"),
   password: import_zod.z.string().min(1, "Password wajib diisi"),
   turnstile_token: import_zod.z.string().min(1, "Validasi Turnstile anti-bot wajib diisi")
+});
+var RequestPasswordResetOtpSchema = import_zod.z.object({
+  email: import_zod.z.string().trim().email("Format email tidak valid"),
+  turnstile_token: import_zod.z.string().optional(),
+  previous_otp_token: import_zod.z.string().optional()
+});
+var ResetPasswordSchema = import_zod.z.object({
+  email: import_zod.z.string().trim().email("Format email tidak valid"),
+  otp_code: import_zod.z.string().trim().regex(/^\d{6}$/, "Kode OTP harus 6 digit angka"),
+  otp_token: import_zod.z.string().min(1, "Sesi verifikasi OTP wajib disertakan"),
+  new_password: import_zod.z.string().min(6, "Kata sandi baru minimal 6 karakter")
 });
 var CreateMenfessSchema = import_zod.z.object({
   teks_konten: import_zod.z.string().min(5, "Menfess minimal 5 karakter").max(2e3, "Menfess maksimal 2000 karakter")
@@ -85,7 +106,8 @@ var CreateLostFoundSchema = import_zod.z.object({
   media_url: import_zod.z.string().url().optional().nullable()
 });
 var CreateCommentSchema = import_zod.z.object({
-  isi_komentar: import_zod.z.string().min(1, "Komentar tidak boleh kosong").max(1e3, "Komentar maksimal 1000 karakter")
+  isi_komentar: import_zod.z.string().min(1, "Komentar tidak boleh kosong").max(1e3, "Komentar maksimal 1000 karakter"),
+  parent_id: import_zod.z.string().uuid("ID komentar yang dibalas tidak valid").optional().nullable()
 });
 var REPORT_REASON_CATEGORIES = [
   "doxxing",
@@ -222,6 +244,9 @@ function formatRemainingBoostTime(post, nowMs = Date.now()) {
   REPORT_REASON_CATEGORIES,
   RegisterSchema,
   ReportPostSchema,
+  RequestPasswordResetOtpSchema,
+  RequestRegisterOtpSchema,
+  ResetPasswordSchema,
   SUPERCHAT_DURATION_DAYS,
   SUPERCHAT_PRICE,
   UnbanUserSchema,

@@ -456,12 +456,12 @@ export class PostController {
       const postId = c.req.param('id') || '';
       const user = c.get('user');
       const post = await PostRepository.findById(postId);
+      const isDeleted = post?.status === 'deleted';
       const isPublicStatus = post && ['approved', 'resolved', 'sold'].includes(post.status);
       const canView = Boolean(
         post &&
-          (isPublicStatus ||
-            (user?.id && post.user_id === user.id) ||
-            user?.role === 'admin')
+          (user?.role === 'admin' ||
+            (!isDeleted && (isPublicStatus || (user?.id && post.user_id === user.id))))
       );
       if (!post || !canView) {
         return c.json({ success: false, error: 'Postingan tidak ditemukan' }, 404);
@@ -533,7 +533,7 @@ export class PostController {
       if (!postId) {
         return c.json({ success: false, error: 'ID postingan wajib disertakan' }, 400);
       }
-      await PostService.deletePost(postId, user.id, user.role);
+      await PostService.deletePost(postId, user.id, user.role, user.email);
       return c.json({
         success: true,
         message: 'Postingan berhasil dihapus'

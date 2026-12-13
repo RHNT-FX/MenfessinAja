@@ -120,6 +120,10 @@ export class TransactionService {
     const boostedAt = new Date(nowMs).toISOString();
     const boostExpiresAt = computeBoostExpiresAt(durationDays, nowMs);
 
+    if (post.status === 'deleted') {
+      return { durationDays, boostedAt, boostExpiresAt };
+    }
+
     await PostRepository.update(postId, {
       is_boosted: true,
       status: post.status === 'pending_payment' ? 'approved' : post.status,

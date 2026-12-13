@@ -172,11 +172,26 @@ export class AdminService {
       };
     }
 
+    if (options.status === 'deleted') {
+      const res = await PostRepository.findAll({
+        ...options,
+        status: 'deleted',
+      });
+      return {
+        ...res,
+        posts: [...res.posts].sort((a, b) => {
+          const aTime = new Date(String(a.extra_meta?.deleted_at || a.created_at)).getTime();
+          const bTime = new Date(String(b.extra_meta?.deleted_at || b.created_at)).getTime();
+          return bTime - aTime;
+        }),
+      };
+    }
+
     return PostRepository.findAll(options as FindPostsOptions);
   }
 
   /**
-   * Menghapus postingan tertentu secara permanen oleh Admin
+   * Menghapus postingan tertentu oleh Admin (soft-delete ke kategori Terhapus)
    */
   static async deletePost(input: {
     adminId: string;
@@ -195,21 +210,34 @@ export class AdminService {
 
     if (!['approved', 'resolved', 'sold'].includes(post.status)) {
       const err = new Error(
-        'Hanya kiriman yang sudah di-ACC/tayang yang dapat dihapus. Kiriman berstatus menunggu (flagged) atau ditolak (rejected) tidak dapat dihapus.'
+        'Hanya kiriman yang sudah di-ACC/tayang yang dapat dihapus. Kiriman berstatus menunggu (flagged), ditolak (rejected), atau sudah dihapus tidak dapat dihapus.'
       ) as Error & { statusCode?: number };
       err.statusCode = 400;
       throw err;
     }
 
-    await PostRepository.delete(postId);
+    const reasonText = alasan || 'Pelanggaran ketentuan komunitas';
+    await PostRepository.update(postId, {
+      status: 'deleted',
+      is_boosted: false,
+      extra_meta: {
+        deleted_at: new Date().toISOString(),
+        deleted_by: 'admin',
+        deleted_by_id: adminId,
+        deleted_by_email: adminEmail || 'admin@menfessinaja.ac.id',
+        deleted_reason: reasonText,
+        deleted_from_status: post.status,
+        pending_report_review: false,
+      },
+    });
 
     // Tulis ke audit log permanen
     await ModerationRepository.createLog({
       adminId,
       adminEmail,
-      postId: null,
+      postId: post.id,
       keputusan: 'reject',
-      alasan: `[POST DELETED] Postingan kategori [${post.kategori}] dihapus oleh admin. Alasan: ${alasan || 'Pelanggaran ketentuan komunitas'}`,
+      alasan: `[POST DELETED] Postingan kategori [${post.kategori}] dihapus oleh admin. Alasan: ${reasonText}`,
       postSnippet: post.teks_konten.slice(0, 80),
     });
 
@@ -320,6 +348,14 @@ export class AdminService {
     if (!post) {
       const err = new Error('Postingan tidak ditemukan') as Error & { statusCode?: number };
       err.statusCode = 404;
+      throw err;
+    }
+
+    if (post.status === 'deleted') {
+      const err = new Error('Postingan yang sudah dihapus tidak dapat dimoderasi ulang.') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 400;
       throw err;
     }
 
