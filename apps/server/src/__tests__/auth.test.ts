@@ -433,4 +433,64 @@ describe('Sprint 1: Authentication & Authorization Tests', () => {
     });
     expect(replayRes.status).toBe(400);
   });
+
+  it('mempertahankan pesan banned di verifyToken, mencegah enumerasi email OTP tanpa Turnstile, dan memetakan resend email berubah ke 400', async () => {
+    const authApp = new Hono();
+    authApp.onError(errorHandler);
+    authApp.route('/api/auth', authRouter);
+
+    // 1. AuthService.verifyToken wajib mempertahankan error 'akun telah diblokir'
+    const bannedEmail = `banned_tok_${Date.now()}@gmail.com`;
+    const reg = await AuthService.register({
+      email: bannedEmail,
+      password: 'Password123',
+      turnstile_token: 'demo-turnstile-token'
+    });
+    await UserRepository.updateStatus(reg.user.id, 'banned');
+    await expect(AuthService.verifyToken(reg.token)).rejects.toThrow('akun telah diblokir');
+
+    // 2. Permintaan OTP tanpa Turnstile harus gagal 400 Cloudflare SEBELUM membocorkan status terdaftar/banned email
+    const noTurnstileRegExisting = await authApp.request('/api/auth/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'student@menfessinaja.ac.id' })
+    });
+    const noTurnstileRegUnknown = await authApp.request('/api/auth/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: `unregistered_${Date.now()}@gmail.com` })
+    });
+    expect(noTurnstileRegExisting.status).toBe(400);
+    expect(noTurnstileRegUnknown.status).toBe(400);
+    expect((await noTurnstileRegExisting.json()).message).toContain('Cloudflare');
+
+    const noTurnstileResetBanned = await authApp.request('/api/auth/forgot-password/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: bannedEmail })
+    });
+    const noTurnstileResetUnknown = await authApp.request('/api/auth/forgot-password/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: `unregistered2_${Date.now()}@gmail.com` })
+    });
+    expect(noTurnstileResetBanned.status).toBe(400);
+    expect(noTurnstileResetUnknown.status).toBe(400);
+
+    // 3. Resend OTP dengan alamat email berbeda wajib mengembalikan HTTP 400 (bukan 500)
+    const firstOtp = await AuthService.requestRegisterOtp({
+      email: `mismatch_${Date.now()}@gmail.com`,
+      turnstile_token: 'demo-turnstile-token'
+    });
+    const mismatchRes = await authApp.request('/api/auth/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: `other_${Date.now()}@gmail.com`,
+        previous_otp_token: firstOtp.otp_token
+      })
+    });
+    expect(mismatchRes.status).toBe(400);
+    expect((await mismatchRes.json()).message).toContain('Alamat email berubah');
+  });
 });

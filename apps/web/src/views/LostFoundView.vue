@@ -24,7 +24,7 @@ import {
 } from 'lucide-vue-next';
 import type { CompressionResult } from '@/utils/imageCompressor';
 import { normalizePostImage } from '@/utils/noImage';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 interface LostFoundItem {
@@ -36,6 +36,7 @@ interface LostFoundItem {
   title: string;
   location: string;
   time: string;
+  createdAtMs: number;
   description: string;
   image: string;
   contactWa: string;
@@ -48,6 +49,14 @@ const authStore = useAuthStore();
 
 const searchQuery = ref('');
 const activeFilter = ref<'Semua' | 'Hilang' | 'Ditemukan' | 'Selesai'>('Semua');
+const sortOrder = ref<'newest' | 'oldest'>('newest');
+const isDesktopXl = ref(
+  typeof window !== 'undefined' ? window.matchMedia('(min-width: 1280px)').matches : true
+);
+let desktopMediaQuery: MediaQueryList | null = null;
+function handleDesktopMediaChange(e: MediaQueryListEvent) {
+  isDesktopXl.value = e.matches;
+}
 const reportType = ref<'ditemukan' | 'hilang'>('ditemukan');
 
 const formNamaBarang = ref('');
@@ -146,7 +155,19 @@ const isLoading = ref(false);
 const errorMsg = ref('');
 
 onMounted(() => {
+  if (typeof window !== 'undefined') {
+    desktopMediaQuery = window.matchMedia('(min-width: 1280px)');
+    isDesktopXl.value = desktopMediaQuery.matches;
+    desktopMediaQuery.addEventListener('change', handleDesktopMediaChange);
+  }
   loadReports();
+});
+
+onUnmounted(() => {
+  if (desktopMediaQuery) {
+    desktopMediaQuery.removeEventListener('change', handleDesktopMediaChange);
+    desktopMediaQuery = null;
+  }
 });
 
 async function loadReports() {
@@ -154,7 +175,7 @@ async function loadReports() {
   errorMsg.value = '';
   try {
     const res = await apiFetch('/api/posts', {
-      params: { kategori: 'lost_found' }
+      params: { kategori: 'lost_found', limit: 100 }
     });
     if (res.success && res.data?.items) {
       const nextReported = new Set<string>();
@@ -176,6 +197,7 @@ async function loadReports() {
           title: item.extra_meta?.judul || 'Laporan Barang',
           location: item.extra_meta?.lokasi || 'Kampus',
           time: new Date(item.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+          createdAtMs: new Date(item.created_at).getTime() || 0,
           description: item.teks_konten,
           image: normalizePostImage(item.media_url),
           contactWa: String(item.extra_meta?.whatsapp || ''),
@@ -197,7 +219,7 @@ async function loadReports() {
 }
 
 const filteredReports = computed(() => {
-  return reports.value.filter((r) => {
+  const list = reports.value.filter((r) => {
     const matchFilter = activeFilter.value === 'Semua' || r.tipe === activeFilter.value;
     const matchSearch =
       !searchQuery.value ||
@@ -206,6 +228,9 @@ const filteredReports = computed(() => {
       r.location.toLowerCase().includes(searchQuery.value.toLowerCase());
     return matchFilter && matchSearch;
   });
+  return [...list].sort((a, b) =>
+    sortOrder.value === 'newest' ? b.createdAtMs - a.createdAtMs : a.createdAtMs - b.createdAtMs
+  );
 });
 
 async function handleSubmitReport() {
@@ -265,6 +290,7 @@ async function handleSubmitReport() {
         title: formNamaBarang.value,
         location: formLokasi.value,
         time: 'Hari ini · Baru saja',
+        createdAtMs: new Date(res.data.created_at || Date.now()).getTime() || Date.now(),
         description: res.data.teks_konten,
         image: normalizePostImage(res.data.media_url || imagePreview.value),
         contactWa: String(res.data.extra_meta?.whatsapp || formWa.value),
@@ -417,59 +443,65 @@ function handleItemReported(postId: string) {
         </button>
       </div>
 
-      <!-- Loading State -->
-      <div v-if="isLoading" class="p-12 text-center text-ink-muted text-xs flex flex-col items-center gap-2">
-        <Loader2 class="w-5 h-5 animate-spin text-primary" />
-        <span>Memuat papan barang hilang & ditemukan...</span>
-      </div>
-
-      <!-- Error State -->
-      <div v-else-if="errorMsg" class="p-4 bg-red-50 border border-red-200 text-red-700 text-xs rounded-sm mb-4">
-        {{ errorMsg }}
-      </div>
-
       <!-- 2-Column Layout: Reports List (Left) & Create Form (Right) (Sesuai Figma 09) -->
-      <div v-else class="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+      <div class="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
         <!-- Left: Reports Feed -->
         <div class="xl:col-span-7 space-y-4">
-          <div class="flex items-center justify-between text-xs text-ink-muted font-medium mb-2">
-            <span>{{ filteredReports.length }} laporan aktif</span>
-            <button class="hover:text-ink flex items-center gap-1">
-              <span>Terbaru</span>
-              <span>↓</span>
-            </button>
+          <!-- Loading State -->
+          <div v-if="isLoading" class="p-12 text-center text-ink-muted text-xs flex flex-col items-center gap-2">
+            <Loader2 class="w-5 h-5 animate-spin text-primary" />
+            <span>Memuat papan barang hilang & ditemukan...</span>
           </div>
 
-          <!-- Empty State -->
-          <div v-if="filteredReports.length === 0" class="p-12 text-center bg-surface border border-dashed border-border rounded-sm text-xs text-ink-muted">
-            <p class="font-medium text-ink mb-1">Belum ada laporan barang di kategori ini.</p>
-            <p>Jika kamu kehilangan atau menemukan barang di area kampus, buat laporan di form sebelah kanan.</p>
+          <!-- Error State -->
+          <div v-else-if="errorMsg" class="p-4 bg-red-50 border border-red-200 text-red-700 text-xs rounded-sm mb-4">
+            {{ errorMsg }}
           </div>
 
-          <!-- Daftar Kartu Laporan menggunakan komponen LostFoundCard -->
-          <LostFoundCard
-            v-for="item in filteredReports"
-            :key="item.id"
-            :item="item"
-            :whatsapp-link="buildWhatsappLink(item)"
-            :is-owner="isOwnReport(item)"
-            :is-reported="reportedItemIds.has(item.id)"
-            @resolve="handleResolve(item)"
-            @report="openReportItem(item)"
-            @image-error="item.image = ''"
-          />
+          <template v-else>
+            <div class="flex items-center justify-between text-xs text-ink-muted font-medium mb-2">
+              <span>{{ filteredReports.length }} laporan aktif</span>
+              <button
+                type="button"
+                @click="sortOrder = sortOrder === 'newest' ? 'oldest' : 'newest'"
+                class="hover:text-ink flex items-center gap-1 cursor-pointer"
+              >
+                <span>{{ sortOrder === 'newest' ? 'Terbaru' : 'Terlama' }}</span>
+                <span>{{ sortOrder === 'newest' ? '↓' : '↑' }}</span>
+              </button>
+            </div>
+
+            <!-- Empty State -->
+            <div v-if="filteredReports.length === 0" class="p-12 text-center bg-surface border border-dashed border-border rounded-sm text-xs text-ink-muted">
+              <p class="font-medium text-ink mb-1">Belum ada laporan barang di kategori ini.</p>
+              <p>Jika kamu kehilangan atau menemukan barang di area kampus, buat laporan di form sebelah kanan.</p>
+            </div>
+
+            <!-- Daftar Kartu Laporan menggunakan komponen LostFoundCard -->
+            <LostFoundCard
+              v-for="item in filteredReports"
+              :key="item.id"
+              :item="item"
+              :whatsapp-link="buildWhatsappLink(item)"
+              :is-owner="isOwnReport(item)"
+              :is-reported="reportedItemIds.has(item.id)"
+              @resolve="handleResolve(item)"
+              @report="openReportItem(item)"
+              @image-error="item.image = ''"
+            />
+          </template>
         </div>
 
         <!-- Kanan: Form Buat Laporan (Modal/Bottom-Sheet di Mobile & Tablet, Panel Sticky di Desktop xl >= 1280px) -->
         <div
           :class="
             isMobileFormOpen
-              ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 xl:static xl:z-auto xl:bg-transparent xl:backdrop-blur-none xl:block xl:p-0 xl:col-span-5'
-              : 'hidden xl:block xl:col-span-5'
+              ? 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 xl:static xl:z-auto xl:bg-transparent xl:backdrop-blur-none xl:block xl:p-0 xl:col-span-5 xl:sticky xl:top-24'
+              : 'hidden xl:block xl:col-span-5 xl:sticky xl:top-24'
           "
           @click.self="isMobileFormOpen = false"
         >
-          <div class="bg-surface border border-border p-5 sm:p-6 rounded-t-md sm:rounded-sm shadow-2xl xl:shadow-xs w-full sm:max-w-lg xl:max-w-none max-h-[90vh] xl:max-h-none overflow-y-auto xl:overflow-visible xl:sticky xl:top-24 relative">
+          <div class="bg-surface border border-border p-5 sm:p-6 rounded-t-md sm:rounded-sm shadow-2xl xl:shadow-xs w-full sm:max-w-lg xl:max-w-none max-h-[90vh] xl:max-h-none overflow-y-auto xl:overflow-visible relative">
             <button
               type="button"
               @click="isMobileFormOpen = false"
@@ -642,7 +674,7 @@ function handleItemReported(postId: string) {
             </div>
 
             <!-- Cloudflare Turnstile Verification Widget -->
-            <TurnstileWidget v-model="turnstileToken" />
+            <TurnstileWidget v-if="isDesktopXl || isMobileFormOpen" v-model="turnstileToken" />
 
             <div v-if="isSubmitted" class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-sm">
               ✓ Laporan berhasil dipublikasikan ke papan Lost & Found!

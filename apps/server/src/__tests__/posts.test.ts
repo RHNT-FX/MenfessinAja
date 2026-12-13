@@ -932,5 +932,86 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(delDraftRes.status).toBe(200);
       expect(await PostRepository.findById(draftPost.id)).toBeNull();
     });
+
+    it('menolak harga negatif/NaN & WA tidak valid di Marketplace (400), serta menahan kata negatif/judol di metadata lokasi (202)', async () => {
+      const negativePriceRes = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Keyboard Mekanikal Murah',
+          deskripsi: 'Kondisi bagus masih mulus lengkap dengan kabel',
+          harga: -50000,
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(negativePriceRes.status).toBe(400);
+
+      const nanPriceRes = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Keyboard Mekanikal Murah',
+          deskripsi: 'Kondisi bagus masih mulus lengkap dengan kabel',
+          harga: 'abc',
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(nanPriceRes.status).toBe(400);
+
+      const badWaRes = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Keyboard Mekanikal Murah',
+          deskripsi: 'Kondisi bagus masih mulus lengkap dengan kabel',
+          harga: 120000,
+          whatsapp: 'not-a-phone',
+        }),
+      });
+      expect(badWaRes.status).toBe(400);
+
+      const toxicLokasiMkt = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Jual buku kuliah semester 3',
+          deskripsi: 'Kondisi mulus bersih tanpa coretan pensil',
+          harga: 40000,
+          whatsapp: '081234567890',
+          lokasi: 'Depan slot88.vip gacor bangsat',
+        }),
+      });
+      expect(toxicLokasiMkt.status).toBe(202);
+      expect((await toxicLokasiMkt.json()).flagged).toBe(true);
+
+      const toxicLokasiLf = await app.request('/api/posts/lost_found', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Dompet hitam terjatuh',
+          deskripsi: 'Ada kartu identitas di dalamnya, mohon hubungi segera',
+          tipe_laporan: 'hilang',
+          lokasi: 'Kantin situs slot88.vip gacor',
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(toxicLokasiLf.status).toBe(202);
+      expect((await toxicLokasiLf.json()).flagged).toBe(true);
+    });
   });
 });

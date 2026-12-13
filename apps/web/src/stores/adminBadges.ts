@@ -34,21 +34,28 @@ export const useAdminBadgesStore = defineStore('adminBadges', () => {
         apiFetch('/api/transactions?limit=1')
       ]);
 
+      let anySuccess = false;
       if (postsRes.status === 'fulfilled' && postsRes.value?.success && postsRes.value.data) {
         posts.value = Number(postsRes.value.data.total ?? postsRes.value.data.posts?.length ?? 0);
+        anySuccess = true;
       }
       if (flaggedRes.status === 'fulfilled' && flaggedRes.value?.success && Array.isArray(flaggedRes.value.data)) {
         flagged.value = flaggedRes.value.data.length;
+        anySuccess = true;
       }
       if (usersRes.status === 'fulfilled' && usersRes.value?.success && usersRes.value.data) {
         users.value = Number(usersRes.value.data.total ?? usersRes.value.data.users?.length ?? 0);
+        anySuccess = true;
       }
       if (txnRes.status === 'fulfilled' && txnRes.value?.success && txnRes.value.data) {
         transactions.value = Number(
           txnRes.value.data.total ?? (Array.isArray(txnRes.value.data.items) ? txnRes.value.data.items.length : 0)
         );
+        anySuccess = true;
       }
-      loaded.value = true;
+      if (anySuccess) {
+        loaded.value = true;
+      }
     } catch {
       // Abaikan error agar navigasi sidebar tetap berjalan mulus
     } finally {

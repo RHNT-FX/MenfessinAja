@@ -252,20 +252,37 @@ export class PostController {
         return c.json({ success: false, error: turnstileCheck.error }, 400);
       }
 
-      if (!body.judul || !body.deskripsi || !body.harga) {
-        return c.json({ success: false, error: 'Judul, deskripsi, dan harga wajib diisi' }, 400);
+      const judul = typeof body.judul === 'string' ? body.judul.trim() : '';
+      const deskripsi = typeof body.deskripsi === 'string' ? body.deskripsi.trim() : '';
+      const harga = Number(body.harga);
+      const rawWa = typeof body.whatsapp === 'string' ? body.whatsapp.replace(/[^\d]/g, '') : '';
+
+      if (judul.length < 3) {
+        return c.json({ success: false, error: 'Judul barang minimal 3 karakter' }, 400);
+      }
+      if (deskripsi.length < 5) {
+        return c.json({ success: false, error: 'Deskripsi barang minimal 5 karakter' }, 400);
+      }
+      if (!Number.isFinite(harga) || harga <= 0) {
+        return c.json({ success: false, error: 'Harga barang harus berupa angka lebih dari 0' }, 400);
+      }
+      if (!/^(?:08|628)\d{8,12}$/.test(rawWa)) {
+        return c.json(
+          { success: false, error: 'Nomor WhatsApp wajib diisi (diawali 08 atau 628, 10–14 digit)' },
+          400
+        );
       }
 
       const post = await PostService.createMarketplace({
         userId: user.id,
         authorStatus: user.status,
-        judul: String(body.judul),
-        deskripsi: String(body.deskripsi),
-        harga: Number(body.harga),
-        whatsapp: String(body.whatsapp || '081234567890'),
+        judul,
+        deskripsi,
+        harga,
+        whatsapp: rawWa,
         kondisi: body.kondisi === 'baru' ? 'baru' : 'bekas',
-        kategoriBarang: body.kategori_barang ? String(body.kategori_barang) : 'Umum',
-        lokasi: body.lokasi || 'Kampus',
+        kategoriBarang: body.kategori_barang ? String(body.kategori_barang).trim() : 'Umum',
+        lokasi: typeof body.lokasi === 'string' && body.lokasi.trim() ? body.lokasi.trim() : 'Sekitar kampus',
         mediaUrl: body.media_url,
         isBoosted: Boolean(body.is_boosted),
         boostDays: body.boost_days !== undefined ? Number(body.boost_days) : undefined,

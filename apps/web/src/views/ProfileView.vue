@@ -285,6 +285,7 @@ function formatStatusLabel(status?: string): string {
   if (status === 'flagged') return 'Ditinjau Admin';
   if (status === 'rejected') return 'Ditolak Admin';
   if (status === 'resolved') return 'Selesai';
+  if (status === 'sold') return 'Terjual';
   if (status === 'deleted') return 'Dihapus';
   return status || 'Menunggu';
 }
@@ -292,7 +293,7 @@ function formatStatusLabel(status?: string): string {
 function formatStatusBadgeClass(status?: string): string {
   if (status === 'approved') return 'bg-emerald-100 text-emerald-800';
   if (status === 'rejected') return 'bg-red-100 text-red-800';
-  if (status === 'resolved') return 'bg-surface-muted text-ink-muted border border-border';
+  if (status === 'resolved' || status === 'sold') return 'bg-surface-muted text-ink-muted border border-border';
   if (status === 'deleted') return 'bg-zinc-200 text-zinc-700';
   return 'bg-amber-100 text-amber-900';
 }

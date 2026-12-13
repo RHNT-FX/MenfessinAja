@@ -952,6 +952,23 @@ function handlePostReported(postId: string) {
   next.add(postId);
   reportedPostIds.value = next;
 }
+
+// Reset state vote & laporan lokal saat logout, atau muat ulang saat ganti akun
+watch(
+  () => authStore.user?.id,
+  (newId, oldId) => {
+    if (!newId) {
+      posts.value = posts.value.map((p) => ({
+        ...p,
+        user_vote: null,
+        is_owner: false
+      }));
+      reportedPostIds.value = new Set();
+    } else if (newId !== oldId) {
+      loadPosts();
+    }
+  }
+);
 </script>
 
 <template>

@@ -220,6 +220,22 @@ async function handleRequestOtp() {
   }
 }
 
+function isDeadOtpSessionError(msg: string): boolean {
+  return /maksimal 5x|sudah pernah digunakan|tidak berlaku|ulangi verifikasi Cloudflare|telah berakhir|kedaluwarsa/i.test(
+    msg
+  );
+}
+
+function resetRegisterToTurnstileStep(reasonMsg: string) {
+  clearCountdown();
+  step.value = 'form';
+  otpToken.value = '';
+  otpDigits.value = ['', '', '', '', '', ''];
+  turnstileToken.value = '';
+  regSuccess.value = '';
+  regError.value = `${reasonMsg} Silakan selesaikan verifikasi Cloudflare kembali untuk meminta OTP baru.`;
+}
+
 async function handleResendOtp() {
   if (resendCountdown.value > 0 || isResending.value || !otpToken.value) return;
 
@@ -240,7 +256,12 @@ async function handleResendOtp() {
     await nextTick();
     otpInputsRef.value[0]?.focus();
   } catch (err: any) {
-    regError.value = err.message || 'Gagal mengirim ulang kode OTP.';
+    const msg = err.message || 'Gagal mengirim ulang kode OTP.';
+    if (isDeadOtpSessionError(msg)) {
+      resetRegisterToTurnstileStep(msg);
+    } else {
+      regError.value = msg;
+    }
   } finally {
     isResending.value = false;
   }
@@ -278,7 +299,12 @@ async function handleVerifyAndRegister() {
       router.push('/');
     }, 1000);
   } catch (err: any) {
-    regError.value = err.message || 'Verifikasi kode OTP gagal. Silakan periksa kembali kode Anda.';
+    const msg = err.message || 'Verifikasi kode OTP gagal. Silakan periksa kembali kode Anda.';
+    if (isDeadOtpSessionError(msg)) {
+      resetRegisterToTurnstileStep(msg);
+    } else {
+      regError.value = msg;
+    }
   } finally {
     isSubmitting.value = false;
   }

@@ -63,7 +63,8 @@ const activeSection = ref<AdminSection>(
   parseAdminSection(Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab)
 );
 const activeQueueStatusTab = ref<'waiting' | 'approved' | 'rejected'>('waiting');
-const activeCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
+const activePostsCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
+const activeQueueCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
 const activeStatusFilter = ref<'semua' | 'waiting' | 'approved' | 'flagged' | 'rejected' | 'resolved' | 'deleted'>('semua');
 const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>('semua');
 const activeLogDecisionFilter = ref<'semua' | 'approve' | 'flagged_ai' | 'reject'>('semua');
@@ -160,6 +161,7 @@ watch(activeSection, (newSection) => {
 let usersSearchDebounce: ReturnType<typeof setTimeout> | null = null;
 let usersRequestSeq = 0;
 let postsRequestSeq = 0;
+let queueRequestSeq = 0;
 const pendingJumpPostId = ref<string | null>(null);
 
 function clearUsersSearchDebounce() {
@@ -189,7 +191,7 @@ onUnmounted(() => {
 });
 
 // Watcher untuk filter postingan
-watch([activeCategoryFilter, activeStatusFilter], () => {
+watch([activePostsCategoryFilter, activeStatusFilter], () => {
   if (activeSection.value === 'posts') {
     loadAllPosts();
   }
@@ -218,8 +220,8 @@ async function loadAllPosts() {
   isLoadingPosts.value = true;
   try {
     const params = new URLSearchParams();
-    if (activeCategoryFilter.value !== 'semua') {
-      params.append('kategori', activeCategoryFilter.value);
+    if (activePostsCategoryFilter.value !== 'semua') {
+      params.append('kategori', activePostsCategoryFilter.value);
     } else {
       params.append('kategori', 'all');
     }
@@ -238,7 +240,7 @@ async function loadAllPosts() {
       allPosts.value = res.data.posts || [];
       totalPosts.value = res.data.total || allPosts.value.length;
       if (
-        activeCategoryFilter.value === 'semua' &&
+        activePostsCategoryFilter.value === 'semua' &&
         activeStatusFilter.value === 'semua'
       ) {
         adminBadges.setCounts({ posts: totalPosts.value });
@@ -294,9 +296,11 @@ async function loadUsers() {
 }
 
 async function loadFlaggedQueue() {
+  const reqSeq = ++queueRequestSeq;
   isLoadingQueue.value = true;
   try {
     const res = await apiFetch('/api/admin/posts/queue');
+    if (reqSeq !== queueRequestSeq) return;
     if (res.success && res.data) {
       if (Array.isArray(res.data)) {
         flaggedPosts.value = res.data;
@@ -324,9 +328,13 @@ async function loadFlaggedQueue() {
       }
     }
   } catch (err: any) {
-    showFeedback('danger', err.message || 'Gagal memuat antrean moderasi');
+    if (reqSeq === queueRequestSeq) {
+      showFeedback('danger', err.message || 'Gagal memuat antrean moderasi');
+    }
   } finally {
-    isLoadingQueue.value = false;
+    if (reqSeq === queueRequestSeq) {
+      isLoadingQueue.value = false;
+    }
   }
 }
 
@@ -437,7 +445,7 @@ function openPostInQueue(post: AdminPost) {
   } else {
     activeQueueStatusTab.value = 'approved';
   }
-  activeCategoryFilter.value = 'semua';
+  activeQueueCategoryFilter.value = 'semua';
   selectPost(post);
   selectSection('queue');
 }
@@ -475,8 +483,12 @@ async function handleDeletePost(post: AdminPost) {
       approvedQueuePosts.value = approvedQueuePosts.value.filter((p) => p.id !== post.id);
       rejectedQueuePosts.value = rejectedQueuePosts.value.filter((p) => p.id !== post.id);
       totalPosts.value = Math.max(0, totalPosts.value - 1);
+      const nextGlobalPostsCount =
+        activePostsCategoryFilter.value === 'semua' && activeStatusFilter.value === 'semua'
+          ? totalPosts.value
+          : Math.max(0, adminBadges.posts - 1);
       adminBadges.setCounts({
-        posts: totalPosts.value,
+        posts: nextGlobalPostsCount,
         flagged: flaggedPosts.value.length
       });
       if (selectedPost.value?.id === post.id) {
@@ -510,6 +522,13 @@ function syncUserStatusLocally(userId: string, nextStatus: UserStatus) {
   usersList.value.forEach((u) => {
     if (u.id === userId) u.status = nextStatus;
   });
+  if (activeUserStatusFilter.value !== 'semua' && nextStatus !== activeUserStatusFilter.value) {
+    const prevLen = usersList.value.length;
+    usersList.value = usersList.value.filter((u) => u.id !== userId);
+    if (usersList.value.length < prevLen) {
+      totalUsers.value = Math.max(0, totalUsers.value - 1);
+    }
+  }
 }
 
 // Beri flag / tanda peringatan (suspend) ke akun
@@ -734,10 +753,10 @@ const filteredAllPosts = computed(() => {
 
 // Filter antrean lokal berdasarkan status bucket (Waiting/ACC/Rejected), kategori konten, & pencarian
 const filteredFlaggedPosts = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
+  const q = searchQueries.value.queue.trim().toLowerCase();
   return currentQueueBucket.value.filter((p) => {
     const matchCategory =
-      activeCategoryFilter.value === 'semua' || p.kategori === activeCategoryFilter.value;
+      activeQueueCategoryFilter.value === 'semua' || p.kategori === activeQueueCategoryFilter.value;
     const matchSearch =
       !q ||
       p.teks_konten.toLowerCase().includes(q) ||
@@ -758,7 +777,7 @@ watch(filteredFlaggedPosts, (list) => {
 });
 
 const filteredAuditLogs = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
+  const q = searchQueries.value.logs.trim().toLowerCase();
   return auditLogs.value.filter((log) => {
     if (activeLogDecisionFilter.value !== 'semua' && log.keputusan !== activeLogDecisionFilter.value) {
       return false;
@@ -828,7 +847,7 @@ function getTxnFeatureType(txn: Transaction): 'superchat' | 'boost_listing' {
 }
 
 const filteredTransactions = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
+  const q = searchQueries.value.transactions.trim().toLowerCase();
   return transactions.value.filter((txn) => {
     if (activeTxnStatusFilter.value === 'settlement' && txn.status_pembayaran !== 'settlement') {
       return false;
@@ -1071,32 +1090,32 @@ function formatTime(isoStr: string) {
           <!-- Kategori Tabs -->
           <div class="flex items-center gap-4 text-xs font-medium overflow-x-auto">
             <button
-              @click="activeCategoryFilter = 'semua'"
+              @click="activePostsCategoryFilter = 'semua'"
               class="pb-1 transition-colors whitespace-nowrap"
-              :class="activeCategoryFilter === 'semua' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+              :class="activePostsCategoryFilter === 'semua' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
             >
               Semua Kategori
             </button>
             <button
-              @click="activeCategoryFilter = 'menfess'"
+              @click="activePostsCategoryFilter = 'menfess'"
               class="pb-1 transition-colors whitespace-nowrap flex items-center gap-1.5"
-              :class="activeCategoryFilter === 'menfess' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+              :class="activePostsCategoryFilter === 'menfess' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
             >
               <MessageSquare class="w-3.5 h-3.5" />
               <span>Menfess</span>
             </button>
             <button
-              @click="activeCategoryFilter = 'marketplace'"
+              @click="activePostsCategoryFilter = 'marketplace'"
               class="pb-1 transition-colors whitespace-nowrap flex items-center gap-1.5"
-              :class="activeCategoryFilter === 'marketplace' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+              :class="activePostsCategoryFilter === 'marketplace' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
             >
               <ShoppingBag class="w-3.5 h-3.5" />
               <span>Marketplace</span>
             </button>
             <button
-              @click="activeCategoryFilter = 'lost_found'"
+              @click="activePostsCategoryFilter = 'lost_found'"
               class="pb-1 transition-colors whitespace-nowrap flex items-center gap-1.5"
-              :class="activeCategoryFilter === 'lost_found' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+              :class="activePostsCategoryFilter === 'lost_found' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
             >
               <HelpCircle class="w-3.5 h-3.5" />
               <span>Lost & Found</span>
@@ -1444,30 +1463,30 @@ function formatTime(isoStr: string) {
         <!-- Filter Tabs Jenis Konten pada Kategori Terpilih -->
         <div class="flex items-center gap-4 sm:gap-6 border-b border-border pb-2.5 text-xs font-medium overflow-x-auto whitespace-nowrap">
           <button
-            @click="activeCategoryFilter = 'semua'"
+            @click="activeQueueCategoryFilter = 'semua'"
             class="pb-1 transition-colors shrink-0"
-            :class="activeCategoryFilter === 'semua' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+            :class="activeQueueCategoryFilter === 'semua' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Semua ({{ queueCounts.all }})
           </button>
           <button
-            @click="activeCategoryFilter = 'menfess'"
+            @click="activeQueueCategoryFilter = 'menfess'"
             class="pb-1 transition-colors shrink-0"
-            :class="activeCategoryFilter === 'menfess' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+            :class="activeQueueCategoryFilter === 'menfess' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Menfess ({{ queueCounts.menfess }})
           </button>
           <button
-            @click="activeCategoryFilter = 'marketplace'"
+            @click="activeQueueCategoryFilter = 'marketplace'"
             class="pb-1 transition-colors shrink-0"
-            :class="activeCategoryFilter === 'marketplace' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+            :class="activeQueueCategoryFilter === 'marketplace' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Marketplace ({{ queueCounts.marketplace }})
           </button>
           <button
-            @click="activeCategoryFilter = 'lost_found'"
+            @click="activeQueueCategoryFilter = 'lost_found'"
             class="pb-1 transition-colors shrink-0"
-            :class="activeCategoryFilter === 'lost_found' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
+            :class="activeQueueCategoryFilter === 'lost_found' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
             Lost &amp; Found ({{ queueCounts.lost_found }})
           </button>
@@ -1851,6 +1870,7 @@ function formatTime(isoStr: string) {
 
               <div class="flex flex-wrap items-center gap-2 pt-1">
                 <button
+                  v-if="selectedPost.author_status !== 'suspended' && selectedPost.author_status !== 'banned'"
                   @click="handleFlagUser(selectedPost.user_id, selectedPost.author_email)"
                   :disabled="isProcessing"
                   class="flex-1 bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
@@ -1859,6 +1879,7 @@ function formatTime(isoStr: string) {
                   <span>Beri Flag Akun</span>
                 </button>
                 <button
+                  v-if="selectedPost.author_status !== 'banned'"
                   @click="handleBanUser(selectedPost.user_id, selectedPost.author_email)"
                   :disabled="isProcessing"
                   class="flex-1 bg-surface border border-badge-lostText text-badge-lostText hover:bg-badge-lostBg text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
@@ -2210,7 +2231,7 @@ function formatTime(isoStr: string) {
           <div class="flex items-center gap-1.5 flex-wrap">
             <button
               v-for="st in [
-                { key: 'semua', label: `Semua (${transactions.length})` },
+                { key: 'semua', label: `Semua (${txnStats.settledCount + txnStats.pendingCount + txnStats.failedCount})` },
                 { key: 'settlement', label: `✓ Lunas (${txnStats.settledCount})` },
                 { key: 'pending', label: `Pending (${txnStats.pendingCount})` },
                 { key: 'failed', label: `Batal/Expire (${txnStats.failedCount})` }

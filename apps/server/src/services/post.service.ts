@@ -118,8 +118,10 @@ export class PostService {
       clientAiHint,
     } = input;
 
-    // 1. Evaluasi Konteks AI NLP pada teks asli terlebih dahulu agar tahu konteksnya Positif vs Negatif/Iseng
-    let moderation = await AiModerationService.evaluateText(teksKonten);
+    // 1. Evaluasi Konteks AI NLP pada teks asli beserta kategori pill
+    const trimmedCategoryPill = categoryPill.trim() || 'Curhat';
+    const moderationInput = `${teksKonten}\n${trimmedCategoryPill}`;
+    let moderation = await AiModerationService.evaluateText(moderationInput);
     const hintedScore = typeof clientAiHint?.aiScore === 'number' ? clientAiHint.aiScore : 0;
     const hintedUnsafe = clientAiHint?.isSafe === false || hintedScore >= 0.70;
 
@@ -148,6 +150,10 @@ export class PostService {
       mode: aiIsSafe ? 'partial' : 'full',
       extraNims: moderation.detectedNims,
     });
+    const sanitizedCategoryPill = sanitizeContent(trimmedCategoryPill, {
+      mode: aiIsSafe ? 'partial' : 'full',
+      extraNims: moderation.detectedNims,
+    }).sanitizedText;
     const sanitizedText = sanitization.sanitizedText;
     const totalNimMasked = sanitization.nimMaskedCount;
 
@@ -172,7 +178,7 @@ export class PostService {
       is_boosted: false, // Hanya aktif menjadi true setelah lunas diverifikasi
       upvotes_count: 0,
       extra_meta: {
-        category_pill: categoryPill,
+        category_pill: sanitizedCategoryPill,
         is_superchat: effectiveSuperchat,
         ...(effectiveSuperchat ? { boost_duration_days: SUPERCHAT_DURATION_DAYS } : {}),
         moderation_flags: moderation.flags,
@@ -374,9 +380,9 @@ export class PostService {
     } = input;
     const durationDays = clampBoostDays(boostDays, 1);
 
-    // Evaluasi judul & deskripsi asli melalui AI Moderator terlebih dahulu
+    // Evaluasi judul, deskripsi, kategori barang, & lokasi asli melalui AI Moderator terlebih dahulu
     const aiModeration = await AiModerationService.evaluateText(
-      `${judul}\n${deskripsi}`
+      `${judul}\n${deskripsi}\n${kategoriBarang}\n${lokasi}`
     );
     const maskMode = aiModeration.isSafe ? 'partial' : 'full';
     const sanitizedTitle = sanitizeContent(judul, {
@@ -384,6 +390,14 @@ export class PostService {
       extraNims: aiModeration.detectedNims,
     }).sanitizedText;
     const sanitizedDesc = sanitizeContent(deskripsi, {
+      mode: maskMode,
+      extraNims: aiModeration.detectedNims,
+    }).sanitizedText;
+    const sanitizedKategoriBarang = sanitizeContent(kategoriBarang, {
+      mode: maskMode,
+      extraNims: aiModeration.detectedNims,
+    }).sanitizedText;
+    const sanitizedLokasi = sanitizeContent(lokasi, {
       mode: maskMode,
       extraNims: aiModeration.detectedNims,
     }).sanitizedText;
@@ -410,8 +424,8 @@ export class PostService {
         harga,
         whatsapp,
         kondisi,
-        kategori_barang: kategoriBarang,
-        lokasi,
+        kategori_barang: sanitizedKategoriBarang,
+        lokasi: sanitizedLokasi,
         status_barang: 'Tersedia',
         moderation_flags: effectiveModeration.flags,
         moderation_reason: effectiveModeration.reason,
@@ -492,7 +506,7 @@ export class PostService {
   }): Promise<Post> {
     const { userId, authorStatus, judul, deskripsi, tipeLaporan, lokasi, whatsapp, mediaUrl } = input;
     const aiModeration = await AiModerationService.evaluateText(
-      `${judul}\n${deskripsi}`
+      `${judul}\n${deskripsi}\n${lokasi}`
     );
     const maskMode = aiModeration.isSafe ? 'partial' : 'full';
     const sanitizedTitle = sanitizeContent(judul, {
@@ -500,6 +514,10 @@ export class PostService {
       extraNims: aiModeration.detectedNims,
     }).sanitizedText;
     const sanitizedDesc = sanitizeContent(deskripsi, {
+      mode: maskMode,
+      extraNims: aiModeration.detectedNims,
+    }).sanitizedText;
+    const sanitizedLokasi = sanitizeContent(lokasi, {
       mode: maskMode,
       extraNims: aiModeration.detectedNims,
     }).sanitizedText;
@@ -518,7 +536,7 @@ export class PostService {
       extra_meta: {
         judul: sanitizedTitle,
         tipe_laporan: tipeLaporan,
-        lokasi,
+        lokasi: sanitizedLokasi,
         whatsapp,
         is_resolved: false,
         moderation_flags: effectiveModeration.flags,

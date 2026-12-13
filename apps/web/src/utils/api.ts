@@ -18,7 +18,7 @@ export async function apiFetch<T = any>(endpoint: string, options: FetchOptions 
     }
   }
 
-  const token = localStorage.getItem('token');
+  const token = localStorage.getItem('token') || sessionStorage.getItem('token');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string> || {})
@@ -37,6 +37,14 @@ export async function apiFetch<T = any>(endpoint: string, options: FetchOptions 
     if (response.ok) {
       const data = await response.json().catch(() => ({}));
       return data as T;
+    }
+
+    const skipUnauthorizedEviction =
+      url.includes('/api/auth/login') ||
+      url.includes('/api/auth/password') ||
+      url.includes('/api/auth/profile/request-email-otp');
+    if (response.status === 401 && token && !skipUnauthorizedEviction && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('menfess:auth-unauthorized'));
     }
 
     const errData = await response.json().catch(() => ({}));

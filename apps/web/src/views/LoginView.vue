@@ -243,6 +243,22 @@ async function handleRequestResetOtp() {
   }
 }
 
+function isDeadOtpSessionError(msg: string): boolean {
+  return /maksimal 5x|sudah pernah digunakan|tidak berlaku|ulangi verifikasi Cloudflare|telah berakhir|kedaluwarsa/i.test(
+    msg
+  );
+}
+
+function resetForgotToTurnstileStep(reasonMsg: string) {
+  clearCountdown();
+  resetOtpToken.value = '';
+  otpDigits.value = ['', '', '', '', '', ''];
+  forgotTurnstileToken.value = '';
+  viewMode.value = 'forgot_request';
+  loginSuccess.value = '';
+  loginError.value = `${reasonMsg} Silakan selesaikan verifikasi Cloudflare kembali untuk meminta OTP baru.`;
+}
+
 async function handleResendResetOtp() {
   if (resendCountdown.value > 0 || isResendingOtp.value || !resetOtpToken.value) return;
 
@@ -263,7 +279,12 @@ async function handleResendResetOtp() {
     await nextTick();
     otpInputsRef.value[0]?.focus();
   } catch (err: any) {
-    loginError.value = err.message || 'Gagal mengirim ulang kode OTP.';
+    const msg = err.message || 'Gagal mengirim ulang kode OTP.';
+    if (isDeadOtpSessionError(msg)) {
+      resetForgotToTurnstileStep(msg);
+    } else {
+      loginError.value = msg;
+    }
   } finally {
     isResendingOtp.value = false;
   }
@@ -288,7 +309,12 @@ async function handleConfirmResetPassword() {
     loginSuccess.value = 'Kata sandi berhasil diperbarui! Silakan masuk menggunakan kata sandi barumu.';
     backToLogin(false);
   } catch (err: any) {
-    loginError.value = err.message || 'Gagal mengatur ulang kata sandi. Periksa kembali kode OTP Anda.';
+    const msg = err.message || 'Gagal mengatur ulang kata sandi. Periksa kembali kode OTP Anda.';
+    if (isDeadOtpSessionError(msg)) {
+      resetForgotToTurnstileStep(msg);
+    } else {
+      loginError.value = msg;
+    }
   } finally {
     isSubmitting.value = false;
   }
@@ -312,7 +338,12 @@ async function handleLogin() {
   isSubmitting.value = true;
 
   try {
-    const user = await authStore.login(email.value.trim(), password.value, turnstileToken.value);
+    const user = await authStore.login(
+      email.value.trim(),
+      password.value,
+      turnstileToken.value,
+      rememberMe.value
+    );
     const rawRedirect = Array.isArray(route.query.redirect)
       ? route.query.redirect[0]
       : route.query.redirect;

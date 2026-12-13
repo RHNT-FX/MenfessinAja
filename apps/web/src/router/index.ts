@@ -96,6 +96,10 @@ const router = createRouter({
       name: 'privacy',
       component: HelpView,
       meta: { title: 'Kebijakan Privasi' }
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/'
     }
   ],
   // Mengembalikan posisi scroll ke paling atas (top: 0) setiap pindah ke halaman baru

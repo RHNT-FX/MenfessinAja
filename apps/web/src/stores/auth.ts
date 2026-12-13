@@ -5,18 +5,35 @@ import { apiFetch } from '../utils/api';
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null);
-  const token = ref<string | null>(localStorage.getItem('token'));
+  const token = ref<string | null>(
+    localStorage.getItem('token') || sessionStorage.getItem('token')
+  );
   const isLoading = ref(false);
 
   const isAuthenticated = computed(() => Boolean(token.value && user.value));
   const isAdmin = computed(() => user.value?.role === 'admin');
   const isSuspended = computed(() => user.value?.status === 'suspended');
 
-  function setAuth(newUser: User, newToken: string) {
+  function getActiveStorage(): Storage {
+    if (sessionStorage.getItem('token') && !localStorage.getItem('token')) {
+      return sessionStorage;
+    }
+    return localStorage;
+  }
+
+  function setAuth(newUser: User, newToken: string, remember?: boolean) {
+    const shouldRemember =
+      remember !== undefined
+        ? remember
+        : !sessionStorage.getItem('token') || Boolean(localStorage.getItem('token'));
     user.value = newUser;
     token.value = newToken;
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('user', JSON.stringify(newUser));
+    const targetStorage = shouldRemember ? localStorage : sessionStorage;
+    const otherStorage = shouldRemember ? sessionStorage : localStorage;
+    targetStorage.setItem('token', newToken);
+    targetStorage.setItem('user', JSON.stringify(newUser));
+    otherStorage.removeItem('token');
+    otherStorage.removeItem('user');
   }
 
   function logout() {
@@ -24,6 +41,8 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = null;
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    sessionStorage.removeItem('token');
+    sessionStorage.removeItem('user');
     // Bersihkan seluruh cache voting / komentar mock yang tersimpan di browser
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -35,7 +54,12 @@ export const useAuthStore = defineStore('auth', () => {
     keysToRemove.forEach(k => localStorage.removeItem(k));
   }
 
-  async function login(email: string, password: string, turnstile_token: string) {
+  async function login(
+    email: string,
+    password: string,
+    turnstile_token: string,
+    rememberMe = true
+  ) {
     isLoading.value = true;
     try {
       const response = await apiFetch('/api/auth/login', {
@@ -45,7 +69,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (!response?.data?.user || !response?.data?.token) {
         throw new Error(response?.error || response?.message || 'Email atau kata sandi tidak valid');
       }
-      setAuth(response.data.user, response.data.token);
+      setAuth(response.data.user, response.data.token, rememberMe);
       return response.data.user;
     } finally {
       isLoading.value = false;
@@ -107,7 +131,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function fetchCurrentUser() {
     if (!token.value) return null;
-    const cached = localStorage.getItem('user');
+    const activeStorage = getActiveStorage();
+    const cached = activeStorage.getItem('user');
     if (cached) {
       try {
         user.value = JSON.parse(cached);
@@ -116,7 +141,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const response = await apiFetch('/api/auth/me');
       user.value = response.data.user;
-      localStorage.setItem('user', JSON.stringify(response.data.user));
+      activeStorage.setItem('user', JSON.stringify(response.data.user));
       return response.data.user;
     } catch (err: any) {
       if (err?.status === 401) {
@@ -128,8 +153,12 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function initFromStorage() {
-    const savedToken = localStorage.getItem('token');
-    const savedUser = localStorage.getItem('user');
+    const lsToken = localStorage.getItem('token');
+    const lsUser = localStorage.getItem('user');
+    const ssToken = sessionStorage.getItem('token');
+    const ssUser = sessionStorage.getItem('user');
+    const savedToken = lsToken || ssToken;
+    const savedUser = lsToken ? lsUser : ssUser;
     if (savedToken && savedUser) {
       try {
         token.value = savedToken;
@@ -237,7 +266,7 @@ export const useAuthStore = defineStore('auth', () => {
       });
       if (response?.data?.token) {
         token.value = response.data.token;
-        localStorage.setItem('token', response.data.token);
+        getActiveStorage().setItem('token', response.data.token);
       }
       return response;
     } finally {

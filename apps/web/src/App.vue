@@ -9,18 +9,34 @@
 import AppFooter from '@/components/layout/AppFooter.vue';
 import AppNavbar from '@/components/layout/AppNavbar.vue';
 import { useAuthStore } from '@/stores/auth';
-import { watch } from 'vue';
+import { onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 const authStore = useAuthStore();
 const route = useRoute();
 const router = useRouter();
 
+function handleUnauthorizedSession() {
+  if (authStore.token || authStore.user) {
+    authStore.logout();
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('menfess:auth-unauthorized', handleUnauthorizedSession);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('menfess:auth-unauthorized', handleUnauthorizedSession);
+});
+
 watch(
-  () => authStore.isAuthenticated,
-  (isAuth) => {
+  [() => authStore.isAuthenticated, () => authStore.isAdmin],
+  ([isAuth, isAdminUser]) => {
     if (!isAuth && (route.meta.requiresAuth || route.meta.requiresAdmin)) {
       router.replace({ path: '/login', query: { redirect: route.fullPath } });
+    } else if (isAuth && !isAdminUser && route.meta.requiresAdmin) {
+      router.replace('/');
     }
   }
 );
@@ -28,7 +44,7 @@ watch(
 
 <template>
   <!-- Wrapper utama: Flexbox vertikal tinggi penuh (100vh) dengan warna dasar #F5F2EA -->
-  <div class="min-h-screen flex flex-col bg-canvas text-ink font-sans selection:bg-blue-100 selection:text-blue-900 overflow-x-hidden">
+  <div class="min-h-screen flex flex-col bg-canvas text-ink font-sans selection:bg-blue-100 selection:text-blue-900 overflow-x-clip">
     <!-- Komponen Header / Navbar Utama (sticky top) -->
     <AppNavbar />
 

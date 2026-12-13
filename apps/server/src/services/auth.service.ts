@@ -132,13 +132,7 @@ export class AuthService {
   }> {
     const normalizedEmail = params.email.trim().toLowerCase();
 
-    // 1. Cek apakah email sudah terdaftar
-    const existingUser = await UserRepository.findByEmail(normalizedEmail);
-    if (existingUser) {
-      throw new Error('Email tersebut sudah terdaftar pada sistem. Silakan langsung masuk.');
-    }
-
-    // 2. Validasi anti-bot (Turnstile / previous_otp_token single-use) & batas rate per email
+    // 1. Validasi anti-bot (Turnstile / previous_otp_token single-use) & rate limit SEBELUM cek DB (anti-enumerasi)
     await this.verifyOtpRequestSecurityAndRateLimit({
       normalizedEmail,
       purpose: 'register_otp',
@@ -148,6 +142,12 @@ export class AuthService {
       invalidSessionMsg: 'Sesi pengiriman OTP tidak valid. Silakan muat ulang halaman pendaftaran.',
       expiredSessionMsg: 'Sesi pendaftaran telah berakhir. Silakan ulangi verifikasi Cloudflare.',
     });
+
+    // 2. Cek apakah email sudah terdaftar
+    const existingUser = await UserRepository.findByEmail(normalizedEmail);
+    if (existingUser) {
+      throw new Error('Email tersebut sudah terdaftar pada sistem. Silakan langsung masuk.');
+    }
 
     // 3. Buat kode OTP 6 digit acak kriptografis + challenge DB + token bertanda tangan
     const jti = crypto.randomUUID();
@@ -377,7 +377,10 @@ export class AuthService {
         created_at: user.created_at
       };
     } catch (err: any) {
-      if (err?.message?.includes('kata sandi telah diubah')) {
+      if (
+        err?.message?.includes('kata sandi telah diubah') ||
+        err?.message?.includes('akun telah diblokir')
+      ) {
         throw err;
       }
       throw new Error('Token otentikasi tidak valid atau telah kadaluarsa');
@@ -400,16 +403,7 @@ export class AuthService {
   }> {
     const normalizedEmail = params.email.trim().toLowerCase();
 
-    // 1. Pastikan email terdaftar & tidak diblokir
-    const user = await UserRepository.findByEmail(normalizedEmail);
-    if (!user) {
-      throw new Error('Alamat email tersebut tidak ditemukan / belum terdaftar pada sistem');
-    }
-    if (user.status === 'banned') {
-      throw new Error('Akun Anda telah diblokir oleh administrator');
-    }
-
-    // 2. Validasi anti-bot (Turnstile / previous_otp_token single-use) & batas rate per email
+    // 1. Validasi anti-bot (Turnstile / previous_otp_token single-use) & rate limit SEBELUM cek DB (anti-enumerasi)
     await this.verifyOtpRequestSecurityAndRateLimit({
       normalizedEmail,
       purpose: 'reset_otp',
@@ -419,6 +413,15 @@ export class AuthService {
       invalidSessionMsg: 'Sesi pengiriman OTP tidak valid. Silakan ulangi dari awal.',
       expiredSessionMsg: 'Sesi pemulihan telah berakhir. Silakan ulangi verifikasi Cloudflare.',
     });
+
+    // 2. Pastikan email terdaftar & tidak diblokir
+    const user = await UserRepository.findByEmail(normalizedEmail);
+    if (!user) {
+      throw new Error('Alamat email tersebut tidak ditemukan / belum terdaftar pada sistem');
+    }
+    if (user.status === 'banned') {
+      throw new Error('Akun Anda telah diblokir oleh administrator');
+    }
 
     // 3. Ikat HMAC dengan fingerprint password_hash saat ini + challenge DB (single-use & max 5x)
     const jti = crypto.randomUUID();

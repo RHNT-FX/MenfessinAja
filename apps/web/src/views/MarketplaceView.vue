@@ -496,7 +496,7 @@ async function loadMarketplace() {
   errorMsg.value = '';
   try {
     const res = await apiFetch('/api/posts', {
-      params: { kategori: 'marketplace' }
+      params: { kategori: 'marketplace', limit: 100 }
     });
     if (res.success && res.data?.items) {
       const nextReported = new Set<string>();
@@ -571,7 +571,7 @@ async function handleCreateProduct() {
         harga: Number(formPrice.value),
         kondisi: formCondition.value,
         kategori_barang: conditionLabel,
-        whatsapp: formWa.value || '081234567890',
+        whatsapp: formWa.value.trim(),
         lokasi: formLocation.value || 'Sekitar kampus',
         deskripsi: formDesc.value,
         media_url: imagePreview.value || undefined,
@@ -610,7 +610,7 @@ async function handleCreateProduct() {
         status: 'Tersedia',
         image: normalizePostImage(res.data.media_url || imagePreview.value),
         description: res.data.teks_konten,
-        sellerWa: formWa.value || '081234567890',
+        sellerWa: formWa.value.trim(),
         created_at: res.data.created_at || new Date().toISOString(),
         extra_meta: res.data.extra_meta || {}
       };
@@ -687,6 +687,11 @@ async function handleMarkSold(prod: MarketplaceItem) {
     });
     if (res.success) {
       prod.status = 'Terjual';
+      prod.is_boosted = false;
+      if (prod.extra_meta) {
+        prod.extra_meta.boost_expires_at = null;
+        prod.extra_meta.status_barang = 'Terjual';
+      }
     }
   } catch (err: any) {
     alert(err.message || 'Gagal memperbarui status');
