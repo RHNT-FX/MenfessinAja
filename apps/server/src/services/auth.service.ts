@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env.js';
+import { OtpRepository, type OtpPurpose } from '../repositories/otp.repository.js';
 import { UserRepository } from '../repositories/user.repository.js';
 import { EmailService } from './email.service.js';
 import { TurnstileService } from './turnstile.service.js';
@@ -11,10 +12,12 @@ export interface JwtPayload {
   userId: string;
   email: string;
   role: string;
+  pwdFp?: string;
 }
 
 interface RegisterOtpJwtPayload {
-  purpose: 'register_otp' | 'reset_otp';
+  jti?: string;
+  purpose: OtpPurpose;
   email: string;
   otpHash: string;
   otpExp: number;
@@ -24,6 +27,9 @@ interface RegisterOtpJwtPayload {
 
 const OTP_TTL_SECONDS = 300; // 5 menit
 const OTP_RESEND_COOLDOWN_SECONDS = 45;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_RATE_LIMIT_PER_WINDOW = 5;
+const OTP_RATE_LIMIT_WINDOW_SECONDS = 900;
 
 export class AuthService {
   private static computeOtpHmac(
@@ -41,6 +47,72 @@ export class AuthService {
 
   private static passwordFingerprint(passwordHash: string): string {
     return crypto.createHash('sha256').update(passwordHash).digest('hex').slice(0, 16);
+  }
+
+  private static async verifyOtpRequestSecurityAndRateLimit(params: {
+    normalizedEmail: string;
+    purpose: OtpPurpose;
+    turnstile_token?: string;
+    previous_otp_token?: string;
+    remoteIp?: string;
+    invalidSessionMsg: string;
+    expiredSessionMsg: string;
+  }): Promise<void> {
+    if (params.previous_otp_token && !params.turnstile_token) {
+      let prevDecoded: RegisterOtpJwtPayload;
+      try {
+        prevDecoded = jwt.verify(params.previous_otp_token, ENV.JWT_SECRET, {
+          ignoreExpiration: true,
+        }) as RegisterOtpJwtPayload;
+      } catch {
+        throw new Error(params.invalidSessionMsg);
+      }
+
+      if (prevDecoded.purpose !== params.purpose || prevDecoded.email !== params.normalizedEmail) {
+        throw new Error('Alamat email berubah, silakan selesaikan verifikasi keamanan ulang.');
+      }
+
+      const issuedAtSec = prevDecoded.iat || 0;
+      const elapsedSec = Math.floor(Date.now() / 1000) - issuedAtSec;
+      if (ENV.NODE_ENV !== 'test' && elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
+        const waitSec = OTP_RESEND_COOLDOWN_SECONDS - elapsedSec;
+        throw new Error(`Mohon tunggu ${waitSec} detik sebelum meminta kirim ulang kode OTP.`);
+      }
+
+      if (elapsedSec > OTP_RATE_LIMIT_WINDOW_SECONDS) {
+        throw new Error(params.expiredSessionMsg);
+      }
+
+      if (!prevDecoded.jti) {
+        throw new Error('Token kirim ulang OTP tidak valid. Silakan ulangi verifikasi Cloudflare.');
+      }
+
+      const resendResult = await OtpRepository.consumeForResend(prevDecoded.jti);
+      if (resendResult !== 'consumed') {
+        throw new Error(
+          'Token kirim ulang OTP sudah pernah digunakan atau tidak berlaku. Silakan ulangi verifikasi Cloudflare.'
+        );
+      }
+    } else {
+      if (!params.turnstile_token) {
+        throw new Error('Silakan selesaikan verifikasi anti-bot Cloudflare terlebih dahulu');
+      }
+      const isHuman = await TurnstileService.verify(params.turnstile_token, params.remoteIp);
+      if (!isHuman) {
+        throw new Error('Verifikasi anti-bot Cloudflare gagal atau token kedaluwarsa');
+      }
+    }
+
+    const recentCount = await OtpRepository.countRecentRequests(
+      params.normalizedEmail,
+      params.purpose,
+      OTP_RATE_LIMIT_WINDOW_SECONDS
+    );
+    if (recentCount >= OTP_RATE_LIMIT_PER_WINDOW) {
+      throw new Error(
+        'Terlalu banyak permintaan kode OTP untuk email ini. Mohon tunggu 15 menit sebelum mencoba lagi.'
+      );
+    }
   }
 
   /**
@@ -65,49 +137,34 @@ export class AuthService {
       throw new Error('Email tersebut sudah terdaftar pada sistem. Silakan langsung masuk.');
     }
 
-    // 2. Validasi anti-bot: bisa lewat Turnstile baru ATAU previous_otp_token saat kirim ulang
-    if (params.previous_otp_token && !params.turnstile_token) {
-      let prevDecoded: RegisterOtpJwtPayload;
-      try {
-        prevDecoded = jwt.verify(params.previous_otp_token, ENV.JWT_SECRET, {
-          ignoreExpiration: true,
-        }) as RegisterOtpJwtPayload;
-      } catch {
-        throw new Error('Sesi pengiriman OTP tidak valid. Silakan muat ulang halaman pendaftaran.');
-      }
+    // 2. Validasi anti-bot (Turnstile / previous_otp_token single-use) & batas rate per email
+    await this.verifyOtpRequestSecurityAndRateLimit({
+      normalizedEmail,
+      purpose: 'register_otp',
+      turnstile_token: params.turnstile_token,
+      previous_otp_token: params.previous_otp_token,
+      remoteIp: params.remoteIp,
+      invalidSessionMsg: 'Sesi pengiriman OTP tidak valid. Silakan muat ulang halaman pendaftaran.',
+      expiredSessionMsg: 'Sesi pendaftaran telah berakhir. Silakan ulangi verifikasi Cloudflare.',
+    });
 
-      if (prevDecoded.purpose !== 'register_otp' || prevDecoded.email !== normalizedEmail) {
-        throw new Error('Alamat email berubah, silakan selesaikan verifikasi keamanan ulang.');
-      }
-
-      const issuedAtSec = prevDecoded.iat || 0;
-      const elapsedSec = Math.floor(Date.now() / 1000) - issuedAtSec;
-      if (ENV.NODE_ENV !== 'test' && elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
-        const waitSec = OTP_RESEND_COOLDOWN_SECONDS - elapsedSec;
-        throw new Error(`Mohon tunggu ${waitSec} detik sebelum meminta kirim ulang kode OTP.`);
-      }
-
-      // Batasi penggunaan previous_otp_token maksimal 15 menit sejak diterbitkan
-      if (elapsedSec > 900) {
-        throw new Error('Sesi pendaftaran telah berakhir. Silakan ulangi verifikasi Cloudflare.');
-      }
-    } else {
-      if (!params.turnstile_token) {
-        throw new Error('Silakan selesaikan verifikasi anti-bot Cloudflare terlebih dahulu');
-      }
-      const isHuman = await TurnstileService.verify(params.turnstile_token, params.remoteIp);
-      if (!isHuman) {
-        throw new Error('Verifikasi anti-bot Cloudflare gagal atau token kedaluwarsa');
-      }
-    }
-
-    // 3. Buat kode OTP 6 digit acak kriptografis + token bertanda tangan (stateless serverless-safe)
+    // 3. Buat kode OTP 6 digit acak kriptografis + challenge DB + token bertanda tangan
+    const jti = crypto.randomUUID();
     const otpCode = String(crypto.randomInt(100000, 1000000));
     const otpExp = Math.floor(Date.now() / 1000) + OTP_TTL_SECONDS;
     const otpHash = this.computeOtpHmac(normalizedEmail, otpCode, otpExp);
 
+    await OtpRepository.createChallenge({
+      jti,
+      email: normalizedEmail,
+      purpose: 'register_otp',
+      expiresAt: new Date(otpExp * 1000).toISOString(),
+      maxAttempts: OTP_MAX_ATTEMPTS,
+    });
+
     const otpToken = jwt.sign(
       {
+        jti,
         purpose: 'register_otp',
         email: normalizedEmail,
         otpHash,
@@ -168,12 +225,32 @@ export class AuthService {
       if (decoded.purpose !== 'register_otp' || decoded.email !== normalizedEmail) {
         throw new Error('Alamat email tidak sesuai dengan sesi kode OTP yang dikirim');
       }
+      if (!decoded.jti) {
+        throw new Error('Sesi verifikasi OTP tidak valid. Silakan minta kode OTP baru.');
+      }
 
       const candidateHash = this.computeOtpHmac(normalizedEmail, params.otp_code.trim(), decoded.otpExp);
       const a = Buffer.from(candidateHash, 'hex');
       const b = Buffer.from(decoded.otpHash || '', 'hex');
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        throw new Error('Kode OTP yang Anda masukkan salah. Periksa kembali email Anda.');
+      const isCodeCorrect = a.length === b.length && crypto.timingSafeEqual(a, b);
+
+      const verdict = await OtpRepository.verifyAttemptAndConsume({
+        jti: decoded.jti,
+        isCodeCorrect,
+      });
+
+      if (!verdict.ok) {
+        if (verdict.reason === 'max_attempts') {
+          throw new Error(
+            'Terlalu banyak percobaan OTP salah (maksimal 5x). Silakan minta kode OTP baru.'
+          );
+        }
+        if (verdict.reason === 'wrong_code') {
+          throw new Error(
+            `Kode OTP yang Anda masukkan salah. Periksa kembali email Anda (sisa ${verdict.remainingAttempts} percobaan).`
+          );
+        }
+        throw new Error('Kode OTP sudah pernah digunakan atau tidak berlaku lagi. Silakan minta kode OTP baru.');
       }
     }
 
@@ -257,16 +334,21 @@ export class AuthService {
   /**
    * Helper pembuatan token JWT
    */
-  static generateToken(user: { id: string; email: string; role: string }): string {
-    return jwt.sign(
-      {
-        userId: user.id,
-        email: user.email,
-        role: user.role
-      },
-      ENV.JWT_SECRET,
-      { expiresIn: '7d' }
-    );
+  static generateToken(user: {
+    id: string;
+    email: string;
+    role: string;
+    password_hash?: string;
+  }): string {
+    const payload: JwtPayload = {
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      ...(user.password_hash ? { pwdFp: this.passwordFingerprint(user.password_hash) } : {}),
+    };
+    return jwt.sign(payload, ENV.JWT_SECRET, {
+      expiresIn: ENV.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+    });
   }
 
   /**
@@ -282,6 +364,9 @@ export class AuthService {
       if (user.status === 'banned') {
         throw new Error('Sesi dibatalkan: akun telah diblokir');
       }
+      if (decoded.pwdFp && decoded.pwdFp !== this.passwordFingerprint(user.password_hash)) {
+        throw new Error('Sesi telah berakhir karena kata sandi telah diubah');
+      }
 
       return {
         id: user.id,
@@ -291,6 +376,9 @@ export class AuthService {
         created_at: user.created_at
       };
     } catch (err: any) {
+      if (err?.message?.includes('kata sandi telah diubah')) {
+        throw err;
+      }
       throw new Error('Token otentikasi tidak valid atau telah kadaluarsa');
     }
   }
@@ -320,48 +408,35 @@ export class AuthService {
       throw new Error('Akun Anda telah diblokir oleh administrator');
     }
 
-    // 2. Validasi Turnstile atau previous_otp_token untuk kirim ulang
-    if (params.previous_otp_token && !params.turnstile_token) {
-      let prevDecoded: RegisterOtpJwtPayload;
-      try {
-        prevDecoded = jwt.verify(params.previous_otp_token, ENV.JWT_SECRET, {
-          ignoreExpiration: true,
-        }) as RegisterOtpJwtPayload;
-      } catch {
-        throw new Error('Sesi pengiriman OTP tidak valid. Silakan ulangi dari awal.');
-      }
+    // 2. Validasi anti-bot (Turnstile / previous_otp_token single-use) & batas rate per email
+    await this.verifyOtpRequestSecurityAndRateLimit({
+      normalizedEmail,
+      purpose: 'reset_otp',
+      turnstile_token: params.turnstile_token,
+      previous_otp_token: params.previous_otp_token,
+      remoteIp: params.remoteIp,
+      invalidSessionMsg: 'Sesi pengiriman OTP tidak valid. Silakan ulangi dari awal.',
+      expiredSessionMsg: 'Sesi pemulihan telah berakhir. Silakan ulangi verifikasi Cloudflare.',
+    });
 
-      if (prevDecoded.purpose !== 'reset_otp' || prevDecoded.email !== normalizedEmail) {
-        throw new Error('Alamat email berubah, silakan selesaikan verifikasi keamanan ulang.');
-      }
-
-      const issuedAtSec = prevDecoded.iat || 0;
-      const elapsedSec = Math.floor(Date.now() / 1000) - issuedAtSec;
-      if (ENV.NODE_ENV !== 'test' && elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
-        const waitSec = OTP_RESEND_COOLDOWN_SECONDS - elapsedSec;
-        throw new Error(`Mohon tunggu ${waitSec} detik sebelum meminta kirim ulang kode OTP.`);
-      }
-      if (elapsedSec > 900) {
-        throw new Error('Sesi pemulihan telah berakhir. Silakan ulangi verifikasi Cloudflare.');
-      }
-    } else {
-      if (!params.turnstile_token) {
-        throw new Error('Silakan selesaikan verifikasi anti-bot Cloudflare terlebih dahulu');
-      }
-      const isHuman = await TurnstileService.verify(params.turnstile_token, params.remoteIp);
-      if (!isHuman) {
-        throw new Error('Verifikasi anti-bot Cloudflare gagal atau token kedaluwarsa');
-      }
-    }
-
-    // 3. Ikat HMAC dengan fingerprint password_hash saat ini agar kode otomatis hangus begitu sandi berhasil diganti (1x pakai)
+    // 3. Ikat HMAC dengan fingerprint password_hash saat ini + challenge DB (single-use & max 5x)
+    const jti = crypto.randomUUID();
     const otpCode = String(crypto.randomInt(100000, 1000000));
     const otpExp = Math.floor(Date.now() / 1000) + OTP_TTL_SECONDS;
     const pwFp = this.passwordFingerprint(user.password_hash);
     const otpHash = this.computeOtpHmac(normalizedEmail, otpCode, otpExp, 'reset_otp', pwFp);
 
+    await OtpRepository.createChallenge({
+      jti,
+      email: normalizedEmail,
+      purpose: 'reset_otp',
+      expiresAt: new Date(otpExp * 1000).toISOString(),
+      maxAttempts: OTP_MAX_ATTEMPTS,
+    });
+
     const otpToken = jwt.sign(
       {
+        jti,
         purpose: 'reset_otp',
         email: normalizedEmail,
         otpHash,
@@ -405,6 +480,9 @@ export class AuthService {
     if (decoded.purpose !== 'reset_otp' || decoded.email !== normalizedEmail) {
       throw new Error('Alamat email tidak sesuai dengan sesi pemulihan kata sandi');
     }
+    if (!decoded.jti) {
+      throw new Error('Sesi verifikasi OTP tidak valid. Silakan minta kode OTP baru.');
+    }
 
     const user = await UserRepository.findByEmail(normalizedEmail);
     if (!user) {
@@ -424,8 +502,25 @@ export class AuthService {
     );
     const a = Buffer.from(candidateHash, 'hex');
     const b = Buffer.from(decoded.otpHash || '', 'hex');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      throw new Error('Kode OTP salah atau sudah pernah digunakan. Periksa kembali email Anda.');
+    const isCodeCorrect = a.length === b.length && crypto.timingSafeEqual(a, b);
+
+    const verdict = await OtpRepository.verifyAttemptAndConsume({
+      jti: decoded.jti,
+      isCodeCorrect,
+    });
+
+    if (!verdict.ok) {
+      if (verdict.reason === 'max_attempts') {
+        throw new Error(
+          'Terlalu banyak percobaan OTP salah (maksimal 5x). Silakan minta kode OTP baru.'
+        );
+      }
+      if (verdict.reason === 'wrong_code') {
+        throw new Error(
+          `Kode OTP salah atau sudah pernah digunakan. Periksa kembali email Anda (sisa ${verdict.remainingAttempts} percobaan).`
+        );
+      }
+      throw new Error('Kode OTP salah atau sudah pernah digunakan. Silakan minta kode OTP baru.');
     }
 
     const newHash = await bcrypt.hash(params.new_password, 10);
@@ -439,7 +534,7 @@ export class AuthService {
     userId: string;
     oldPassword: string;
     newPassword: string;
-  }): Promise<void> {
+  }): Promise<{ token: string }> {
     const user = await UserRepository.findById(params.userId);
     if (!user) {
       throw new Error('Pengguna tidak ditemukan');
@@ -453,5 +548,8 @@ export class AuthService {
     }
     const newHash = await bcrypt.hash(params.newPassword, 10);
     await UserRepository.updatePassword(user.id, newHash);
+    return {
+      token: this.generateToken({ ...user, password_hash: newHash }),
+    };
   }
 }

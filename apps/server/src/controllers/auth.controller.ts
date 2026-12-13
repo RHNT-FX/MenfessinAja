@@ -89,7 +89,7 @@ export class AuthController {
       status: updated.status,
       created_at: updated.created_at
     };
-    const newToken = AuthService.generateToken(safeUser);
+    const newToken = AuthService.generateToken(updated);
     return c.json({
       success: true,
       message: 'Profil berhasil diperbarui',
@@ -135,14 +135,15 @@ export class AuthController {
         message: 'Kata sandi lama dan baru wajib diisi'
       }, 400);
     }
-    await AuthService.changePassword({
+    const { token } = await AuthService.changePassword({
       userId: user.id,
       oldPassword: String(body.old_password),
       newPassword: String(body.new_password)
     });
     return c.json({
       success: true,
-      message: 'Kata sandi berhasil diubah'
+      message: 'Kata sandi berhasil diubah',
+      data: { token }
     }, 200);
   }
 }

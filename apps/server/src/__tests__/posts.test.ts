@@ -574,4 +574,79 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(json.data.extra_meta?.whatsapp).toBe('081234567890');
     });
   });
+
+  describe('Hardening Vote Persistence & Status Guards', () => {
+    it('tidak menambah skor menjadi +1 saat membatalkan downvote pada kiriman berskor 0', async () => {
+      const createRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Hari ini cuaca kampus cerah dan sejuk untuk belajar bersama.',
+          category_pill: 'Curhat',
+        }),
+      });
+      expect(createRes.status).toBe(201);
+      const createdJson = await createRes.json();
+      const postId = createdJson.data.id;
+      expect(createdJson.data.upvotes_count).toBe(0);
+
+      // 1. Downvote kiriman berskor 0 -> tetap 0
+      const downRes = await app.request(`/api/posts/${postId}/vote`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({ type: 'down' }),
+      });
+      expect(downRes.status).toBe(200);
+      const downJson = await downRes.json();
+      expect(downJson.data.user_vote).toBe('down');
+      expect(downJson.data.upvotes_count).toBe(0);
+
+      // 2. Undo downvote -> skor wajib tetap 0, bukan 1
+      const undoRes = await app.request(`/api/posts/${postId}/vote`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({ type: 'down' }),
+      });
+      expect(undoRes.status).toBe(200);
+      const undoJson = await undoRes.json();
+      expect(undoJson.data.user_vote).toBeNull();
+      expect(undoJson.data.upvotes_count).toBe(0);
+    });
+
+    it('menolak vote pada postingan yang masih berstatus flagged (400 Bad Request)', async () => {
+      const flagRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Dasar bajingan bangsat menyebalkan sekali!',
+          category_pill: 'Curhat',
+        }),
+      });
+      expect(flagRes.status).toBe(202);
+      const flagJson = await flagRes.json();
+      const flaggedId = flagJson.data.id;
+
+      const voteRes = await app.request(`/api/posts/${flaggedId}/vote`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({ type: 'up' }),
+      });
+      expect(voteRes.status).toBe(400);
+    });
+  });
 });

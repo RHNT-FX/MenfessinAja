@@ -218,4 +218,124 @@ describe('Sprint 1: Authentication & Authorization Tests', () => {
       })
     ).rejects.toThrow('Kode OTP salah atau sudah pernah digunakan');
   });
+
+  it('mengunci OTP setelah 5x percobaan salah (anti brute-force)', async () => {
+    const email = `bf_${Date.now()}@gmail.com`;
+    const otpReq = await AuthService.requestRegisterOtp({
+      email,
+      turnstile_token: 'demo-turnstile-token'
+    });
+    const wrongOtp = otpReq._test_otp_code === '000000' ? '111111' : '000000';
+
+    for (let i = 1; i <= 4; i++) {
+      await expect(
+        AuthService.register({
+          email,
+          password: 'passwordAman123',
+          otp_code: wrongOtp,
+          otp_token: otpReq.otp_token
+        })
+      ).rejects.toThrow('sisa');
+    }
+
+    // Percobaan salah ke-5 mengunci sesi OTP
+    await expect(
+      AuthService.register({
+        email,
+        password: 'passwordAman123',
+        otp_code: wrongOtp,
+        otp_token: otpReq.otp_token
+      })
+    ).rejects.toThrow('maksimal 5x');
+
+    // Percobaan ke-6 dengan OTP asli pun wajib tetap ditolak
+    await expect(
+      AuthService.register({
+        email,
+        password: 'passwordAman123',
+        otp_code: otpReq._test_otp_code,
+        otp_token: otpReq.otp_token
+      })
+    ).rejects.toThrow('sudah pernah digunakan atau tidak berlaku');
+  });
+
+  it('mencegah replay previous_otp_token lebih dari 1x dan membatasi rate limit permintaan OTP', async () => {
+    const email = `replay_${Date.now()}@gmail.com`;
+    const firstOtp = await AuthService.requestRegisterOtp({
+      email,
+      turnstile_token: 'demo-turnstile-token'
+    });
+
+    // Kirim ulang pertama dengan previous_otp_token berhasil
+    const secondOtp = await AuthService.requestRegisterOtp({
+      email,
+      previous_otp_token: firstOtp.otp_token
+    });
+    expect(secondOtp.otp_token).toBeDefined();
+    expect(secondOtp.otp_token).not.toBe(firstOtp.otp_token);
+
+    // Replay previous_otp_token yang sama kedua kali wajib ditolak
+    await expect(
+      AuthService.requestRegisterOtp({
+        email,
+        previous_otp_token: firstOtp.otp_token
+      })
+    ).rejects.toThrow('sudah pernah digunakan');
+
+    // Tambah 3 permintaan lagi hingga total 5x dalam 15 menit (berhasil)
+    let latestToken = secondOtp.otp_token;
+    for (let i = 0; i < 3; i++) {
+      const nextOtp = await AuthService.requestRegisterOtp({
+        email,
+        previous_otp_token: latestToken
+      });
+      latestToken = nextOtp.otp_token;
+    }
+
+    // Permintaan ke-6 dalam jendela 15 menit wajib ditolak oleh rate limit
+    await expect(
+      AuthService.requestRegisterOtp({
+        email,
+        previous_otp_token: latestToken
+      })
+    ).rejects.toThrow('Terlalu banyak permintaan kode OTP');
+  });
+
+  it('membatalkan token JWT lama segera setelah kata sandi diubah atau direset', async () => {
+    const email = `jwt_inv_${Date.now()}@gmail.com`;
+    const reg = await AuthService.register({
+      email,
+      password: 'PasswordAwal123',
+      turnstile_token: 'demo-turnstile-token'
+    });
+
+    // Token lama valid sebelum ganti sandi
+    const beforeUser = await AuthService.verifyToken(reg.token);
+    expect(beforeUser.email).toBe(email);
+
+    // Ganti sandi -> menghasilkan token baru dan menghanguskan token lama
+    const { token: newToken } = await AuthService.changePassword({
+      userId: reg.user.id,
+      oldPassword: 'PasswordAwal123',
+      newPassword: 'PasswordBaru456'
+    });
+
+    await expect(AuthService.verifyToken(reg.token)).rejects.toThrow('kata sandi telah diubah');
+    const afterChangeUser = await AuthService.verifyToken(newToken);
+    expect(afterChangeUser.email).toBe(email);
+
+    // Reset password via OTP juga harus menghanguskan newToken sebelumnya
+    const resetOtp = await AuthService.requestPasswordResetOtp({
+      email,
+      turnstile_token: 'demo-turnstile-token'
+    });
+    await AuthService.resetPassword({
+      email,
+      otp_code: resetOtp._test_otp_code!,
+      otp_token: resetOtp.otp_token,
+      new_password: 'PasswordReset789'
+    });
+
+    await expect(AuthService.verifyToken(newToken)).rejects.toThrow('kata sandi telah diubah');
+  });
 });

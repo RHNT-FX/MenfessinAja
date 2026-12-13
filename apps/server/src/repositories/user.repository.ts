@@ -9,27 +9,33 @@ export interface UserEntity extends User {
 
 // In-Memory store untuk development/testing jika Supabase belum terkoneksi
 const mockUsers: Map<string, UserEntity> = new Map();
+let mockUsersSeeded = false;
 
-// Seed initial users sesuai SDD 5 & skema migrasi 001
-const defaultPasswordHash = bcrypt.hashSync('password123', 10);
+function ensureMockUsersSeeded(): void {
+  if (mockUsersSeeded || isSupabaseConfigured) return;
+  mockUsersSeeded = true;
 
-mockUsers.set('admin@menfessinaja.ac.id', {
-  id: '00000000-0000-0000-0000-000000000001',
-  email: 'admin@menfessinaja.ac.id',
-  password_hash: defaultPasswordHash,
-  role: 'admin',
-  status: 'active',
-  created_at: new Date('2026-10-18T00:00:00Z').toISOString()
-});
+  // Seed initial users secara lazy hanya saat mode in-memory agar tidak membebani cold start serverless
+  const defaultPasswordHash = bcrypt.hashSync('password123', 10);
 
-mockUsers.set('student@menfessinaja.ac.id', {
-  id: '00000000-0000-0000-0000-000000000002',
-  email: 'student@menfessinaja.ac.id',
-  password_hash: defaultPasswordHash,
-  role: 'member',
-  status: 'active',
-  created_at: new Date('2026-10-18T00:00:00Z').toISOString()
-});
+  mockUsers.set('admin@menfessinaja.ac.id', {
+    id: '00000000-0000-0000-0000-000000000001',
+    email: 'admin@menfessinaja.ac.id',
+    password_hash: defaultPasswordHash,
+    role: 'admin',
+    status: 'active',
+    created_at: new Date('2026-10-18T00:00:00Z').toISOString()
+  });
+
+  mockUsers.set('student@menfessinaja.ac.id', {
+    id: '00000000-0000-0000-0000-000000000002',
+    email: 'student@menfessinaja.ac.id',
+    password_hash: defaultPasswordHash,
+    role: 'member',
+    status: 'active',
+    created_at: new Date('2026-10-18T00:00:00Z').toISOString()
+  });
+}
 
 export class UserRepository {
   static async findByEmail(email: string): Promise<UserEntity | null> {
@@ -49,6 +55,7 @@ export class UserRepository {
       return (data as UserEntity) || null;
     }
 
+    ensureMockUsersSeeded();
     return mockUsers.get(normalizedEmail) || null;
   }
 
@@ -67,6 +74,7 @@ export class UserRepository {
       return (data as UserEntity) || null;
     }
 
+    ensureMockUsersSeeded();
     for (const user of mockUsers.values()) {
       if (user.id === id) return user;
     }
@@ -108,6 +116,7 @@ export class UserRepository {
       return data as UserEntity;
     }
 
+    ensureMockUsersSeeded();
     mockUsers.set(newUser.email, newUser);
     return newUser;
   }
@@ -119,12 +128,13 @@ export class UserRepository {
         .update({ status })
         .eq('id', id)
         .select()
-        .single();
+        .maybeSingle();
 
       if (error) throw new Error(error.message);
-      return data as UserEntity;
+      return (data as UserEntity) || null;
     }
 
+    ensureMockUsersSeeded();
     const user = await this.findById(id);
     if (user) {
       user.status = status;
@@ -141,16 +151,13 @@ export class UserRepository {
         .update({ password_hash })
         .eq('id', id)
         .select()
-        .single();
+        .maybeSingle();
 
       if (error) throw new Error(`Gagal memperbarui kata sandi: ${error.message}`);
-      const updated = data as UserEntity;
-      if (mockUsers.has(updated.email)) {
-        mockUsers.set(updated.email, updated);
-      }
-      return updated;
+      return (data as UserEntity) || null;
     }
 
+    ensureMockUsersSeeded();
     const user = await this.findById(id);
     if (user) {
       user.password_hash = password_hash;
@@ -173,12 +180,13 @@ export class UserRepository {
         .update({ email: normalized })
         .eq('id', id)
         .select()
-        .single();
+        .maybeSingle();
 
       if (error) throw new Error(`Gagal memperbarui email: ${error.message}`);
-      return data as UserEntity;
+      return (data as UserEntity) || null;
     }
 
+    ensureMockUsersSeeded();
     const user = await this.findById(id);
     if (user) {
       mockUsers.delete(user.email);
@@ -228,6 +236,7 @@ export class UserRepository {
       };
     }
 
+    ensureMockUsersSeeded();
     let all = Array.from(mockUsers.values()).map(({ password_hash, ...u }) => u);
     if (status && status !== 'all') {
       all = all.filter((u) => u.status === status);

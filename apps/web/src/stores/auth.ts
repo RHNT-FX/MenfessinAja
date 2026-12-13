@@ -216,6 +216,10 @@ export const useAuthStore = defineStore('auth', () => {
         method: 'PUT',
         body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
       });
+      if (response?.data?.token) {
+        token.value = response.data.token;
+        localStorage.setItem('token', response.data.token);
+      }
       return response;
     } finally {
       isLoading.value = false;

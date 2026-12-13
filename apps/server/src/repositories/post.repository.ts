@@ -21,6 +21,56 @@ const mockPosts: Map<string, Post> = new Map();
 const mockComments: Comment[] = [];
 // Map untuk melacak user voting: key = `${postId}_${userId}`, value = 'up' | 'down'
 const mockUserVotes: Map<string, 'up' | 'down'> = new Map();
+// Baseline upvotes_count awal untuk kalkulasi akurat di mode in-memory
+const mockPostVoteBaselines: Map<string, number> = new Map();
+let warnedMissingPostVotesTable = false;
+
+function isMissingPostVotesTableError(error: any): boolean {
+  if (!error) return false;
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    (msg.includes('post_votes') &&
+      (msg.includes('does not exist') ||
+        msg.includes('schema cache') ||
+        msg.includes('could not find')))
+  );
+}
+
+function applyInMemoryVote(
+  post: Post,
+  userId: string,
+  type: 'up' | 'down'
+): { updatedCount: number; nextVote: 'up' | 'down' | null } {
+  if (!mockPostVoteBaselines.has(post.id)) {
+    mockPostVoteBaselines.set(post.id, post.upvotes_count || 0);
+  }
+
+  const voteKey = `${post.id}_${userId}`;
+  const currentVote = mockUserVotes.get(voteKey) || null;
+  let nextVote: 'up' | 'down' | null = null;
+
+  if (currentVote === type) {
+    mockUserVotes.delete(voteKey);
+    nextVote = null;
+  } else {
+    mockUserVotes.set(voteKey, type);
+    nextVote = type;
+  }
+
+  let netDelta = 0;
+  const keyPrefix = `${post.id}_`;
+  for (const [key, vote] of mockUserVotes.entries()) {
+    if (key.startsWith(keyPrefix)) {
+      netDelta += vote === 'up' ? 1 : -1;
+    }
+  }
+
+  const updatedCount = Math.max(0, (mockPostVoteBaselines.get(post.id) || 0) + netDelta);
+  return { updatedCount, nextVote };
+}
 
 // Seed initial post bersih (tanpa komentar dummy & tanpa vote dummy)
 const initialPinnedPost: Post = {
@@ -240,17 +290,51 @@ export class PostRepository {
       const to = from + limit - 1;
       const { data, error, count } = await query.range(from, to);
 
-      if (!error && data) {
-        const posts: PostWithMeta[] = data.map((item: any) => ({
-          ...item,
-          is_boosted: isPostBoostActive(item, nowMs),
-          author_email: item.users?.email,
-          author_status: item.users?.status,
-          comments_count: item.comments?.[0]?.count || 0,
-          user_vote: userId ? mockUserVotes.get(`${item.id}_${userId}`) || null : null,
-        }));
-        return { posts, total: count || posts.length };
+      if (error) {
+        console.error('[PostRepository] Error fetching posts from Supabase:', error);
+        throw new Error(`Gagal memuat postingan: ${error.message}`);
       }
+
+      const rows = data || [];
+      const postIds = rows.map((item: any) => String(item.id));
+      const voteMap = new Map<string, 'up' | 'down'>();
+
+      if (userId && postIds.length > 0) {
+        const { data: votesData, error: votesErr } = await supabase
+          .from('post_votes')
+          .select('post_id, vote_type')
+          .eq('user_id', userId)
+          .in('post_id', postIds);
+
+        if (!votesErr && Array.isArray(votesData)) {
+          for (const v of votesData) {
+            voteMap.set(String(v.post_id), v.vote_type === 'down' ? 'down' : 'up');
+          }
+        } else if (isMissingPostVotesTableError(votesErr)) {
+          if (!warnedMissingPostVotesTable) {
+            warnedMissingPostVotesTable = true;
+            console.warn(
+              '[PostRepository] Tabel post_votes belum ada di Supabase; menggunakan fallback memori sementara sampai migrasi 003 dijalankan.'
+            );
+          }
+          for (const pid of postIds) {
+            const mv = mockUserVotes.get(`${pid}_${userId}`);
+            if (mv) voteMap.set(pid, mv);
+          }
+        } else if (votesErr) {
+          console.warn('[PostRepository] Gagal memuat status vote pengguna:', votesErr.message);
+        }
+      }
+
+      const posts: PostWithMeta[] = rows.map((item: any) => ({
+        ...item,
+        is_boosted: isPostBoostActive(item, nowMs),
+        author_email: item.users?.email,
+        author_status: item.users?.status,
+        comments_count: item.comments?.[0]?.count || 0,
+        user_vote: userId ? voteMap.get(String(item.id)) || null : null,
+      }));
+      return { posts, total: count || posts.length };
     }
 
     // In-Memory Fallback
@@ -311,13 +395,13 @@ export class PostRepository {
    */
   static async delete(postId: string): Promise<boolean> {
     if (isSupabaseConfigured) {
+      await supabase.from('post_votes').delete().eq('post_id', postId).then(() => {}, () => {});
       await supabase.from('comments').delete().eq('post_id', postId);
       const { error } = await supabase.from('posts').delete().eq('id', postId);
       if (error) {
         console.error('[PostRepository] Error deleting post from Supabase:', error);
         throw new Error(error.message);
       }
-      mockPosts.delete(postId);
       return true;
     }
 
@@ -344,14 +428,20 @@ export class PostRepository {
         .eq('id', id)
         .maybeSingle();
 
-      if (!error && data) {
-        const post = data as Post;
-        if (post.is_boosted && !isPostBoostActive(post, nowMs)) {
-          await supabase.from('posts').update({ is_boosted: false }).eq('id', id);
-          post.is_boosted = false;
-        }
-        return post;
+      if (error) {
+        console.error('[PostRepository] Error finding post by ID:', error);
+        throw new Error(`Gagal mengambil postingan: ${error.message}`);
       }
+      if (!data) {
+        return null;
+      }
+
+      const post = data as Post;
+      if (post.is_boosted && !isPostBoostActive(post, nowMs)) {
+        await supabase.from('posts').update({ is_boosted: false }).eq('id', id);
+        post.is_boosted = false;
+      }
+      return post;
     }
 
     const memPost = mockPosts.get(id) || null;
@@ -375,23 +465,27 @@ export class PostRepository {
         ? await resolveMediaUrlForStorage(updates.media_url, post.kategori)
         : undefined;
 
+    const cleanedMetaUpdates = updates.extra_meta
+      ? Object.fromEntries(
+          Object.entries(updates.extra_meta).filter(([, value]) => value !== undefined)
+        )
+      : undefined;
+
     const updatedPost: Post = {
       ...post,
       ...updates,
       ...(resolvedMediaUrl !== undefined ? { media_url: resolvedMediaUrl } : {}),
       extra_meta: {
         ...(post.extra_meta || {}),
-        ...(updates.extra_meta || {})
+        ...(cleanedMetaUpdates || {})
       }
     };
-
-    mockPosts.set(id, updatedPost);
 
     if (isSupabaseConfigured) {
       const dbUpdates: Partial<Post> = {
         ...updates,
         ...(resolvedMediaUrl !== undefined ? { media_url: resolvedMediaUrl } : {}),
-        ...(updates.extra_meta ? { extra_meta: updatedPost.extra_meta } : {})
+        ...(cleanedMetaUpdates ? { extra_meta: updatedPost.extra_meta } : {})
       };
       const { error } = await supabase
         .from('posts')
@@ -399,9 +493,12 @@ export class PostRepository {
         .eq('id', id);
       if (error) {
         console.error('[PostRepository] Error updating post in Supabase:', error);
+        throw new Error(`Gagal memperbarui postingan: ${error.message}`);
       }
+      return updatedPost;
     }
 
+    mockPosts.set(id, updatedPost);
     return updatedPost;
   }
 
@@ -417,40 +514,98 @@ export class PostRepository {
     if (!post) {
       throw new Error('Postingan tidak ditemukan');
     }
-
-    const voteKey = `${postId}_${userId}`;
-    const currentVote = mockUserVotes.get(voteKey) || null;
-
-    let delta = 0;
-    let nextVote: 'up' | 'down' | null = null;
-
-    if (currentVote === type) {
-      // Pembatalan vote yang sama (toggle off)
-      delta = type === 'up' ? -1 : 1;
-      mockUserVotes.delete(voteKey);
-      nextVote = null;
-    } else if (currentVote) {
-      // Pergantian dari up ke down atau sebaliknya
-      delta = type === 'up' ? 2 : -2;
-      mockUserVotes.set(voteKey, type);
-      nextVote = type;
-    } else {
-      // Vote baru
-      delta = type === 'up' ? 1 : -1;
-      mockUserVotes.set(voteKey, type);
-      nextVote = type;
+    if (post.status !== 'approved') {
+      throw new Error('Hanya postingan yang sudah tayang yang dapat diberi vote');
     }
 
-    const updatedCount = Math.max(0, (post.upvotes_count || 0) + delta);
-    post.upvotes_count = updatedCount;
-    mockPosts.set(post.id, post);
-
     if (isSupabaseConfigured) {
-      await supabase
+      const { data: existingVote, error: existingErr } = await supabase
+        .from('post_votes')
+        .select('vote_type')
+        .eq('post_id', postId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (isMissingPostVotesTableError(existingErr)) {
+        if (!warnedMissingPostVotesTable) {
+          warnedMissingPostVotesTable = true;
+          console.warn(
+            '[PostRepository] Tabel post_votes belum ada di Supabase; menggunakan fallback memori sementara sampai migrasi 003 dijalankan.'
+          );
+        }
+        const { updatedCount, nextVote } = applyInMemoryVote(post, userId, type);
+        const { error: updateErr } = await supabase
+          .from('posts')
+          .update({ upvotes_count: updatedCount })
+          .eq('id', postId);
+        if (updateErr) {
+          throw new Error(`Gagal memperbarui jumlah vote: ${updateErr.message}`);
+        }
+        return { upvotes_count: updatedCount, user_vote: nextVote };
+      }
+
+      if (existingErr) {
+        throw new Error(`Gagal membaca data vote: ${existingErr.message}`);
+      }
+
+      const currentVote = existingVote?.vote_type === 'down'
+        ? 'down'
+        : existingVote?.vote_type === 'up'
+          ? 'up'
+          : null;
+      let nextVote: 'up' | 'down' | null = null;
+
+      if (currentVote === type) {
+        const { error: deleteErr } = await supabase
+          .from('post_votes')
+          .delete()
+          .eq('post_id', postId)
+          .eq('user_id', userId);
+        if (deleteErr) {
+          throw new Error(`Gagal membatalkan vote: ${deleteErr.message}`);
+        }
+        nextVote = null;
+      } else {
+        const { error: upsertErr } = await supabase
+          .from('post_votes')
+          .upsert(
+            { post_id: postId, user_id: userId, vote_type: type },
+            { onConflict: 'post_id,user_id' }
+          );
+        if (upsertErr) {
+          throw new Error(`Gagal menyimpan vote: ${upsertErr.message}`);
+        }
+        nextVote = type;
+      }
+
+      const { data: allVotes, error: countErr } = await supabase
+        .from('post_votes')
+        .select('vote_type')
+        .eq('post_id', postId);
+      if (countErr) {
+        throw new Error(`Gagal menghitung ulang vote: ${countErr.message}`);
+      }
+
+      let netScore = 0;
+      for (const row of allVotes || []) {
+        netScore += row.vote_type === 'up' ? 1 : -1;
+      }
+      const updatedCount = Math.max(0, netScore);
+
+      const { error: updatePostErr } = await supabase
         .from('posts')
         .update({ upvotes_count: updatedCount })
         .eq('id', postId);
+      if (updatePostErr) {
+        throw new Error(`Gagal memperbarui jumlah vote: ${updatePostErr.message}`);
+      }
+
+      return { upvotes_count: updatedCount, user_vote: nextVote };
     }
+
+    const { updatedCount, nextVote } = applyInMemoryVote(post, userId, type);
+    post.upvotes_count = updatedCount;
+    mockPosts.set(post.id, post);
 
     return { upvotes_count: updatedCount, user_vote: nextVote };
   }
@@ -550,9 +705,11 @@ export class PostRepository {
         .eq('post_id', postId)
         .order('created_at', { ascending: true });
 
-      if (!error && data) {
-        return data.map((row) => normalizeCommentRow(row));
+      if (error) {
+        console.error('[PostRepository] Error fetching comments from Supabase:', error);
+        throw new Error(`Gagal memuat komentar: ${error.message}`);
       }
+      return (data || []).map((row) => normalizeCommentRow(row));
     }
 
     return mockComments

@@ -56,7 +56,7 @@ export class ModerationRepository {
     };
 
     if (isSupabaseConfigured) {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('moderation_logs')
         .insert({
           id: log.id,
@@ -69,15 +69,34 @@ export class ModerationRepository {
         .select()
         .single();
 
-      if (error) {
-        console.error('[ModerationRepository] Error saving moderation log in Supabase:', error);
-      } else if (data) {
-        return {
-          ...data,
-          admin_email: log.admin_email,
-          post_snippet: log.post_snippet
-        } as ModerationLogEntity;
+      if (error?.code === '23503' && payload.keputusan === 'flagged_ai') {
+        const retryRes = await supabase
+          .from('moderation_logs')
+          .insert({
+            id: log.id,
+            admin_id: null,
+            post_id: log.post_id,
+            keputusan: log.keputusan,
+            alasan: log.alasan,
+            created_at: log.created_at
+          })
+          .select()
+          .single();
+        data = retryRes.data;
+        error = retryRes.error;
       }
+
+      if (error || !data) {
+        console.error('[ModerationRepository] Error saving moderation log in Supabase:', error);
+        throw new Error(`Gagal menyimpan log moderasi: ${error?.message || 'Database error'}`);
+      }
+
+      return {
+        ...data,
+        admin_id: data.admin_id || log.admin_id,
+        admin_email: log.admin_email,
+        post_snippet: log.post_snippet
+      } as ModerationLogEntity;
     }
 
     mockModerationLogs.unshift(log);
@@ -95,35 +114,38 @@ export class ModerationRepository {
         .order('created_at', { ascending: false })
         .limit(limit);
 
-      if (!error && data) {
-        return data.map((item: any) => {
-          let postSnippet: string | undefined;
-          if (item.posts) {
-            const judul =
-              typeof item.posts.extra_meta?.judul === 'string' && item.posts.extra_meta.judul.trim()
-                ? `${item.posts.extra_meta.judul.trim()} — `
-                : '';
-            const kategoriPrefix = item.posts.kategori ? `[${item.posts.kategori}] ` : '';
-            postSnippet = `${kategoriPrefix}${judul}${item.posts.teks_konten || ''}`
-              .trim()
-              .slice(0, 90);
-          }
-
-          return {
-            id: item.id,
-            admin_id: item.admin_id,
-            post_id: item.post_id,
-            keputusan: item.keputusan,
-            alasan: item.alasan,
-            created_at: item.created_at,
-            admin_email:
-              item.keputusan === 'flagged_ai'
-                ? 'AI Moderator (Otomatis)'
-                : item.users?.email || 'admin@menfessinaja.ac.id',
-            post_snippet: postSnippet
-          };
-        });
+      if (error) {
+        console.error('[ModerationRepository] Error fetching moderation logs in Supabase:', error);
+        throw new Error(`Gagal mengambil log audit moderasi: ${error.message}`);
       }
+
+      return (data || []).map((item: any) => {
+        let postSnippet: string | undefined;
+        if (item.posts) {
+          const judul =
+            typeof item.posts.extra_meta?.judul === 'string' && item.posts.extra_meta.judul.trim()
+              ? `${item.posts.extra_meta.judul.trim()} — `
+              : '';
+          const kategoriPrefix = item.posts.kategori ? `[${item.posts.kategori}] ` : '';
+          postSnippet = `${kategoriPrefix}${judul}${item.posts.teks_konten || ''}`
+            .trim()
+            .slice(0, 90);
+        }
+
+        return {
+          id: item.id,
+          admin_id: item.admin_id || SYSTEM_AI_ADMIN_ID,
+          post_id: item.post_id,
+          keputusan: item.keputusan,
+          alasan: item.alasan,
+          created_at: item.created_at,
+          admin_email:
+            !item.admin_id || item.keputusan === 'flagged_ai'
+              ? 'AI Moderator (Otomatis)'
+              : item.users?.email || 'admin@menfessinaja.ac.id',
+          post_snippet: postSnippet
+        };
+      });
     }
 
     return mockModerationLogs.slice(0, limit);
