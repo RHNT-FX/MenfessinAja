@@ -9,6 +9,7 @@ import AppSidebar from '@/components/layout/AppSidebar.vue';
 import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
+import { stripYouTubeLinkFromText } from '@/utils/youtube';
 import {
   Activity,
   AlertCircle,
@@ -614,8 +615,11 @@ const userInitials = computed(() => {
                   </span>
                 </div>
 
-                <p class="text-ink leading-relaxed line-clamp-2">
-                  {{ item.teks_konten }}
+                <p
+                  v-if="stripYouTubeLinkFromText(item.teks_konten)"
+                  class="text-ink leading-relaxed line-clamp-2"
+                >
+                  {{ stripYouTubeLinkFromText(item.teks_konten) }}
                 </p>
 
                 <YouTubePreviewCard :text="item.teks_konten" compact />

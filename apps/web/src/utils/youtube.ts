@@ -9,6 +9,7 @@ export type YouTubeOrientation = 'landscape' | 'portrait';
 
 export interface ParsedYouTubeLink {
   videoId: string;
+  rawMatch: string;
   openUrl: string;
   canonicalUrl: string;
   isShortUrl: boolean;
@@ -80,6 +81,7 @@ export function extractYouTubeLink(text?: string | null): ParsedYouTubeLink | nu
 
     return {
       videoId,
+      rawMatch: rawToken,
       openUrl: url.toString(),
       canonicalUrl: isShortUrl
         ? `https://www.youtube.com/shorts/${videoId}`
@@ -90,6 +92,29 @@ export function extractYouTubeLink(text?: string | null): ParsedYouTubeLink | nu
   }
 
   return null;
+}
+
+/**
+ * Menghapus URL YouTube mentah dari teks tampilan agar kartu menfess terlihat bersih
+ * saat kartu preview thumbnail YouTube ditampilkan.
+ */
+export function stripYouTubeLinkFromText(text?: string | null): string {
+  if (!text) return '';
+  const parsed = extractYouTubeLink(text);
+  if (!parsed) return text;
+
+  const idx = text.indexOf(parsed.rawMatch);
+  if (idx === -1) return text;
+
+  const combined = text.slice(0, idx) + text.slice(idx + parsed.rawMatch.length);
+  return combined
+    .replace(/\(\s*\)/g, '')
+    .replace(/\[\s*\]/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ +([.,!?;:])/g, '$1')
+    .replace(/^[ \t]+|[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /**

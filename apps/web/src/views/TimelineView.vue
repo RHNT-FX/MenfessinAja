@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import type { CompressionResult } from '@/utils/imageCompressor';
 import { MENFESS_TOPICS, findTopicByAny, getPostTopicKey, normalizeTopicKey } from '@/utils/topics';
+import { stripYouTubeLinkFromText } from '@/utils/youtube';
 import {
   computeBoostExpiresAt,
   formatRemainingBoostTime,
@@ -1030,9 +1031,12 @@ function handlePostReported(postId: string) {
             <span class="text-ink-muted">Anonim · {{ formatRelativeTime(post.created_at) }}</span>
           </div>
 
-          <!-- Post Content (Serif Typography Lora Sesuai Figma) -->
-          <p class="font-serif text-base sm:text-[17px] text-ink leading-relaxed my-3 whitespace-pre-line">
-            {{ post.teks_konten }}
+          <!-- Post Content (Serif Typography Lora Sesuai Figma; URL YouTube disembunyikan saat card preview tampil) -->
+          <p
+            v-if="stripYouTubeLinkFromText(post.teks_konten)"
+            class="font-serif text-base sm:text-[17px] text-ink leading-relaxed my-3 whitespace-pre-line"
+          >
+            {{ stripYouTubeLinkFromText(post.teks_konten) }}
           </p>
 
           <!-- Preview Thumbnail YouTube Adaptif (Landscape 16:9 / Portrait Shorts Ringkas) -->

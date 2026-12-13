@@ -23,6 +23,7 @@ export interface CommentModalPost {
 // =====================================================================
 import type { Comment } from '@menfessin-aja/shared';
 import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
+import { stripYouTubeLinkFromText } from '@/utils/youtube';
 import {
   AlertTriangle,
   ChevronDown,
@@ -88,6 +89,10 @@ function truncateSnippet(text: string, maxLen = 70): string {
   const clean = (text || '').replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   return clean.slice(0, maxLen).trimEnd() + '…';
+}
+
+function getCommentSnippet(text: string, maxLen = 70): string {
+  return truncateSnippet(stripYouTubeLinkFromText(text) || 'Video YouTube', maxLen);
 }
 
 function formatRelativeTime(dateStr?: string): string {
@@ -176,7 +181,7 @@ const threads = computed<CommentThread[]>(() => {
     function walk(parentComment: Comment, depth: number) {
       const children = childrenMap.get(parentComment.id) || [];
       const parentLabel = getAuthorMeta(parentComment.user_id).label;
-      const parentSnippet = truncateSnippet(parentComment.isi_komentar);
+      const parentSnippet = getCommentSnippet(parentComment.isi_komentar);
 
       for (const child of children) {
         if (visited.has(child.id)) continue;
@@ -203,7 +208,7 @@ function startReply(target: Comment) {
     commentId: target.id,
     rootId,
     authorLabel: meta.label,
-    snippet: truncateSnippet(target.isi_komentar, 90)
+    snippet: getCommentSnippet(target.isi_komentar, 90)
   };
   if (collapsedThreads.value.has(rootId)) {
     const next = new Set(collapsedThreads.value);
@@ -366,8 +371,11 @@ watch(
             <span class="text-ink-muted">Anonim · {{ formatRelativeTime(post.created_at) }}</span>
           </div>
 
-          <p class="font-serif text-base sm:text-lg text-ink leading-relaxed whitespace-pre-line break-words">
-            {{ post.teks_konten }}
+          <p
+            v-if="stripYouTubeLinkFromText(post.teks_konten)"
+            class="font-serif text-base sm:text-lg text-ink leading-relaxed whitespace-pre-line break-words"
+          >
+            {{ stripYouTubeLinkFromText(post.teks_konten) }}
           </p>
 
           <YouTubePreviewCard :text="post.teks_konten" />
@@ -449,8 +457,11 @@ watch(
                   <span class="text-ink-muted shrink-0">{{ formatRelativeTime(thread.root.created_at) }}</span>
                 </div>
 
-                <p class="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line break-words">
-                  {{ thread.root.isi_komentar }}
+                <p
+                  v-if="stripYouTubeLinkFromText(thread.root.isi_komentar)"
+                  class="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line break-words"
+                >
+                  {{ stripYouTubeLinkFromText(thread.root.isi_komentar) }}
                 </p>
 
                 <YouTubePreviewCard :text="thread.root.isi_komentar" compact class="pt-1" />
@@ -533,8 +544,11 @@ watch(
                     </span>
                   </div>
 
-                  <p class="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line break-words">
-                    {{ reply.comment.isi_komentar }}
+                  <p
+                    v-if="stripYouTubeLinkFromText(reply.comment.isi_komentar)"
+                    class="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line break-words"
+                  >
+                    {{ stripYouTubeLinkFromText(reply.comment.isi_komentar) }}
                   </p>
 
                   <YouTubePreviewCard :text="reply.comment.isi_komentar" compact class="pt-1" />
