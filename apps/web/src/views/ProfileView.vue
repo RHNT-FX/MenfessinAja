@@ -6,6 +6,7 @@
 // - Riwayat kiriman dimuat dinamis per akun dari GET /api/posts/me.
 // =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
+import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import {
@@ -616,6 +617,8 @@ const userInitials = computed(() => {
                 <p class="text-ink leading-relaxed line-clamp-2">
                   {{ item.teks_konten }}
                 </p>
+
+                <YouTubePreviewCard :text="item.teks_konten" compact />
 
                 <div class="flex items-center justify-between pt-2 border-t border-border/50 text-[11px] text-ink-muted">
                   <span class="flex items-center gap-1">

@@ -22,6 +22,7 @@ export interface CommentModalPost {
 //   dengan alias anonim konsisten per kiriman (Anonim (OP), Anonim #1, dst.).
 // =====================================================================
 import type { Comment } from '@menfessin-aja/shared';
+import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
 import {
   AlertTriangle,
   ChevronDown,
@@ -369,6 +370,8 @@ watch(
             {{ post.teks_konten }}
           </p>
 
+          <YouTubePreviewCard :text="post.teks_konten" />
+
           <div
             v-if="post.media_url"
             class="w-full max-w-[260px] sm:max-w-[300px] aspect-square bg-surface-muted rounded-sm overflow-hidden border border-border"
@@ -449,6 +452,8 @@ watch(
                 <p class="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line break-words">
                   {{ thread.root.isi_komentar }}
                 </p>
+
+                <YouTubePreviewCard :text="thread.root.isi_komentar" compact class="pt-1" />
 
                 <div class="flex flex-wrap items-center gap-4 pt-1.5 text-[11px]">
                   <button
@@ -531,6 +536,8 @@ watch(
                   <p class="text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line break-words">
                     {{ reply.comment.isi_komentar }}
                   </p>
+
+                  <YouTubePreviewCard :text="reply.comment.isi_komentar" compact class="pt-1" />
 
                   <div class="pt-1 text-[11px]">
                     <button

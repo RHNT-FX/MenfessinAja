@@ -13,6 +13,7 @@ import MenfessCommentsModal, { type CommentModalPost } from '@/components/menfes
 import MenfessComposerBar from '@/components/menfess/MenfessComposerBar.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
+import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
 import { useAuthStore } from '@/stores/auth';
 import { apiFetch } from '@/utils/api';
 import type { CompressionResult } from '@/utils/imageCompressor';
@@ -1034,6 +1035,9 @@ function handlePostReported(postId: string) {
             {{ post.teks_konten }}
           </p>
 
+          <!-- Preview Thumbnail YouTube Adaptif (Landscape 16:9 / Portrait Shorts Ringkas) -->
+          <YouTubePreviewCard :text="post.teks_konten" class="my-3" />
+
           <!-- Media / Foto Menfess kotak 1:1 proporsional agar tidak terlalu panjang di desktop -->
           <div v-if="post.media_url" class="my-3 w-full max-w-[360px] sm:max-w-[400px] aspect-square bg-surface-muted rounded-sm overflow-hidden border border-border">
             <img :src="post.media_url" alt="Media menfess" class="w-full h-full object-cover" />
@@ -1322,6 +1326,9 @@ function handlePostReported(postId: string) {
             <p v-else class="text-[10px] text-ink-muted mt-1">
               Wajib diisi (minimal 5 karakter). Format NIM dan nomor telepon seluler akan otomatis disesuaikan demi privasi.
             </p>
+
+            <!-- Live Preview Thumbnail YouTube saat Menulis -->
+            <YouTubePreviewCard :text="teksKonten" compact class="mt-2.5" />
 
             <!-- Live AI NLP & Privacy Moderation Inspector -->
             <div
