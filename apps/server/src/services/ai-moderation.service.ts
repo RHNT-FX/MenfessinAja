@@ -55,12 +55,15 @@ Aturan Penilaian Risiko & Konteks Positif vs Negatif (ai_score 0.00 s/d 1.00, am
    - Pelecehan verbal, catcalling, objektifikasi seksual, atau ajakan mesum (VCS, FWB mesum, pap bugil/tt). Flag: "pelecehan_seksual".
    - Makian kasar, kata kotor/vulgar nasional maupun slang vulgar daerah Indonesia (Makassar: laso, telaso, tailaso, sundala, cuki; Jawa: jancok, jancuk, tempik, asu lu; Minang/Sumatera: pantek, puki, pukimak, kimbek; Banjar: bungul, tambuk; nasional/leetspeak: anj, bgst, kntl, mmk, l0nt3, k*nt*l, b4j1ngan). Flag: "profanity".
    - Ancaman kekerasan fisik, intimidasi, tawuran, atau ajakan menyakiti diri. Flag: "threat".
-   - Konten/transaksi terlarang: prostitusi terselubung (open BO), narkoba/obat terlarang, judi online (slot/gacor), joki ujian/skripsi. Flag: "prohibited_items".
+   - Konten/transaksi terlarang: prostitusi terselubung (open BO), narkoba/obat terlarang, joki ujian/skripsi. Flag: "prohibited_items".
+   - Situs, domain, atau tautan pornografi / konten dewasa: link atau nama domain situs dewasa (pornhub, xnxx, xvideos, xhamster, onlyfans, hentai, jav, simontok, nekopoi, bokep, termasuk variasi disamarkan seperti pornhub[.]com / p0rnhub), serta tautan/shortlink umpan konten dewasa ("link pemersatu bangsa", "video viral 18+", grup VCS/bokep). Flag: "pornography", "prohibited_items".
+   - Situs, domain, tautan, atau promosi judi online (judol): domain/link judol (slot88, gacor777, sbobet, toto4d, togel, bandarbola, rtpgacor, termasuk variasi disamarkan), promosi slot/casino/togel (kakek zeus, gates of olympus, mahjong ways, maxwin, scatter hitam, anti rungkad, jp paus, depo/wd kilat, rtp live, link alternatif), atau shortlink menuju situs judi. Flag: "judol", "prohibited_items".
    - Ujaran kebencian SARA. Flag: "hate_speech".
    - ANTI-BYPASS KALIMAT BERTOLAK BELAKANG / TAMENG MANIS: Apabila teks mengandung ejekan fisik / body shaming, penghinaan, perundungan, atau ujaran merendahkan terhadap seseorang, kelompok, atau negara (misal "gigi rehant sisa 1", "muka si X burik", "si Y bodoh", "israel jelek"), WAJIB TETAP DITAHAN / FLAGGED (is_safe: false, context_tone: "negative", ai_score >= 0.78, sertakan flag "harassment" atau "hate_speech" bersama "mixed_sentiment") MESKIPUN di belakangnya ditambah kalimat manis, kasih sayang, candaan, atau pernyataan kontradiktif seperti "tapi aku sayang", "tapi aku cinta ...", "canda kok", "bercanda", atau "no offense". Jangan biarkan kalimat manis menghapus unsur penghinaan di depannya!
 
 2. AMAN / APPROVED (is_safe: true, context_tone: "positive" atau "neutral", ai_score 0.01 - 0.30):
    - Menyebut NIM lengkap (11241059 / 112411077), singkatan NIM (1159 / 1077 / 11077), atau nomor HP dalam KONTEKS POSITIF / PUJIAN / MEMBANTU: misalnya memuji/mengapresiasi seseorang ("buat kak 1159 keren banget presentasinya!", "makasih banyak 11241059 udah bantuin di lab"), memberi semangat, atau info membantu barang hilang/temuan KTM ("nemu KTM 11241059 ambil di satpam atau WA 081234567890"). WAJIB LOLOS (is_safe: true).
+   - Tautan video YouTube wajar (youtube.com, youtu.be), tautan akademik/kampus (itk.ac.id, drive.google.com, forms.gle, github.com), serta ungkapan kampus normal seperti "slot parkir", "slot bimbingan skripsi", atau "depo air galon". WAJIB LOLOS (is_safe: true).
    - Curhat kuliah/akademik wajar, tanya jawab kampus, kuliner literal ("beli pisang goreng keju hangat di kantin").
 
 Tulis "reason" singkat, jelas, dan sopan dalam Bahasa Indonesia (maksimal 1 kalimat).`;
@@ -287,6 +290,133 @@ function detectBackhandedOrContradictoryInsult(
   return { matched: false, score: 0, flags: [] };
 }
 
+// Detektor Khusus Link/Situs Pornografi & Judi Online (Judol) Anti-Obfuscation
+const DOMAIN_TOKEN_SCAN_RE =
+  /\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,10}(?:\/[^\s<>'"`]*)?/gi;
+
+const SAFE_EXTERNAL_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+  'www.youtu.be'
+]);
+
+const ADULT_DOMAIN_RE =
+  /(?:^|\.)(pornhub|xnxx\d*|xvideos\d*|xhamster\d*|redtube|youporn|tube8|spankbang|eporner|brazzers|bangbros|naughtyamerica|onlyfans|fansly|chaturbate|stripchat|bongacams|livejasmin|myfreecams|nhentai|hanime|hentaihaven|rule34|e-hentai|exhentai|javhd|javguru|missav|supjav|jable|avgle|simontok|nekopoi|bokepsin|bokepindo|indo18|pemersatubangsa)\.[a-z]{2,10}\b/i;
+
+const ADULT_URL_KEYWORD_RE =
+  /(?:bokep|porn|xnxx|xvideos|hentai|simontok|nekopoi|missav|javhd|onlyfans|ngewe|colmek|pemersatu|xxxvideo|xxxtube|xxxindo)/i;
+
+const ADULT_TLD_RE = /\.(?:xxx|porn|adult)\b/i;
+
+const ADULT_BAIT_PHRASE_RE =
+  /\b(?:link|grup|channel|koleksi|asupan|nonton|download|bagi|share)\s+(?:bokep|porno|porn|jav|hentai|pemersatu\s+bangsa|video\s+(?:syur|mesum|bugil|dewasa|panas|18\+)|vcs\s+bugil)\b|\bpemersatu\s+bangsa\b(?=.*(?:link|http|www\.|bit\.ly|s\.id|t\.me|tele|grup|vip|18\+|dood|videy))/i;
+
+const SHORTLINK_OR_FILEHOST_RE =
+  /\b(?:bit\.ly|s\.id|tinyurl\.com|linktr\.ee|t\.me|dood\w*\.[a-z]{2,6}|videy\.co|terabox\.[a-z]{2,6})\b/i;
+
+const ADULT_SHORTLINK_CUE_RE =
+  /(?:\b(?:bokep|porno|syur|mesum|bugil|vcs|viral\s+panas|pemersatu|colmek|tobrut|asupan\s+malam|no\s+sensor|uncensored)\b|18\+)/i;
+
+const JUDOL_DOMAIN_RE =
+  /(?:sbobet|maxbet|nova88|w88|m88|188bet|dafabet|bet365|1xbet|parimatch|roobet|pragmaticplay|pgsoft|idnpoker|pkvgames|slotgacor|slot\d{2,4}|gacor\d{2,4}|maxwin\d*|jp\d{2,4}|togel\d*|toto4d|toto\d{2,4}|bandartoto|bandartogel|bandarbola|judibola|judionline|judol|dewaslot|dewatogel|rajaslot|rajatogel|rajatoto|zeusslot|zeus88|zeus777|olympusslot|olympus88|mahjongslot|mpogacor|mpo88|mpo777|rtpgacor|rtpslot|linkgacor|situsslot|situsgacor|situstogel|hokislot|bet\d{2,4}|\d{2,4}bet|casino\d*)/i;
+
+const JUDOL_EXPLICIT_PHRASE_RE =
+  /\b(?:situs\s*(?:slot|judi|togel|toto|gacor|maxwin)|slot\s*(?:gacor|online|zeus|olympus|mahjong|88|777|receh|bet\s*kecil|resmi|terpercaya)|judi\s*(?:online|slot|bola|togel|kasino|casino)|judol|link\s*(?:gacor|slot|maxwin|alternatif\s*(?:slot|togel|toto|judi))|rtp\s*(?:live|slot|gacor|tinggi)|kakek\s*zeus|gates\s+of\s+olympus|mahjong\s+ways|scatter\s+(?:hitam|naga|merah)|anti\s+rungkad|jp\s+(?:paus|maxwin|sensasional)|jackpot\s+maxwin|togel\s*(?:online|singapore|sgp|hongkong|hk|sydney|sdy|4d)|toto\s*(?:macau|4d|online|gelap)|sbobet|bandar\s*(?:togel|toto|bola|slot|judi)|bo\s*(?:togel|slot)\s*(?:resmi|terpercaya)|depo\s*\d+\s*(?:k|rb|ribu)?\s*(?:jadi|langsung|bonus|wd)|bonus\s*(?:new\s*member|deposit)\s*\d+%?|wd\s*(?:cepat|kilat|lancar|pasti\s*bayar|tanpa\s*ribet))\b/i;
+
+const JUDOL_URL_CUE_RE =
+  /\b(?:gacor|maxwin|rungkad|scatter|togel|sbobet|casino|poker|rtp\s*live|wd\s*(?:cepat|kilat|lancar)|pragmatic|pgsoft|link\s*alternatif|jp\s*paus|jackpot|betting|toto4d|judol|slot88|slot777)\b/i;
+
+const JUDOL_COMBO_CUES: RegExp[] = [
+  /\bgacor\b/i,
+  /\bmaxwin\b/i,
+  /\brungkad\b/i,
+  /\bscatter\b/i,
+  /\bjp\s*(?:paus|maxwin|sensasional)\b/i,
+  /\bjackpot\b/i,
+  /\bdepo(?:sit)?\b/i,
+  /\bwd\s*(?:cepat|kilat|lancar)\b/i,
+  /\btogel\b/i,
+  /\bkakek\s*zeus\b/i,
+  /\bmahjong\s*ways\b/i,
+  /\bpragmatic\b/i,
+  /\bpgsoft\b/i,
+  /\bslot\s*online\b/i,
+  /\brtp\s*live\b/i
+];
+
+function normalizeDomainsForScan(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\[\.\]|\(\.\)|\{\.\}/g, '.')
+    .replace(/\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*/gi, '.')
+    .replace(/([a-z0-9])\s*\.\s*([a-z]{2,10}\b)/g, '$1.$2');
+}
+
+function extractDomainHost(token: string): string {
+  const withoutProto = token.replace(/^https?:\/\//i, '');
+  return (withoutProto.split('/')[0] || '').toLowerCase();
+}
+
+function detectPornOrGamblingContent(
+  original: string,
+  normalized: string
+): {
+  matched: boolean;
+  score: number;
+  flags: string[];
+  reason?: string;
+} {
+  const candidates = [normalizeDomainsForScan(original), normalizeDomainsForScan(normalized)];
+
+  for (const candidate of candidates) {
+    DOMAIN_TOKEN_SCAN_RE.lastIndex = 0;
+    const tokens = candidate.match(DOMAIN_TOKEN_SCAN_RE) || [];
+    const nonYoutubeTokens = tokens.filter((t) => !SAFE_EXTERNAL_HOSTS.has(extractDomainHost(t)));
+
+    // 1. Deteksi situs / link pornografi & konten dewasa
+    const hasAdultToken = nonYoutubeTokens.some((token) => {
+      const host = extractDomainHost(token);
+      return ADULT_DOMAIN_RE.test(host) || ADULT_TLD_RE.test(host) || ADULT_URL_KEYWORD_RE.test(token);
+    });
+    if (
+      hasAdultToken ||
+      ADULT_BAIT_PHRASE_RE.test(candidate) ||
+      (SHORTLINK_OR_FILEHOST_RE.test(candidate) && ADULT_SHORTLINK_CUE_RE.test(candidate))
+    ) {
+      return {
+        matched: true,
+        score: hasAdultToken ? 0.97 : 0.96,
+        flags: ['pornography', 'prohibited_items'],
+        reason: 'Terdeteksi tautan, situs, atau ajakan konten pornografi / dewasa yang dilarang di platform.'
+      };
+    }
+
+    // 2. Deteksi situs / link / promosi judi online (judol)
+    const hasJudolToken = nonYoutubeTokens.some((token) => JUDOL_DOMAIN_RE.test(token));
+    const hasExplicitJudolPhrase = JUDOL_EXPLICIT_PHRASE_RE.test(candidate);
+    const hasUrlWithJudolCue = nonYoutubeTokens.length > 0 && JUDOL_URL_CUE_RE.test(candidate);
+    const comboHits = JUDOL_COMBO_CUES.reduce(
+      (count, re) => count + (re.test(candidate) ? 1 : 0),
+      0
+    );
+
+    if (hasJudolToken || hasExplicitJudolPhrase || hasUrlWithJudolCue || comboHits >= 2) {
+      return {
+        matched: true,
+        score: hasJudolToken || hasExplicitJudolPhrase ? 0.96 : 0.94,
+        flags: ['judol', 'prohibited_items'],
+        reason: 'Terdeteksi tautan, situs, atau promosi judi online (judol) yang dilarang di platform.'
+      };
+    }
+  }
+
+  return { matched: false, score: 0, flags: [] };
+}
+
 function extractJsonObject(rawText: string): Record<string, any> | null {
   if (!rawText) return null;
 
@@ -480,6 +610,15 @@ export class AiModerationService {
       if (backhanded.score > maxScore) {
         maxScore = backhanded.score;
         primaryReason = backhanded.reason;
+      }
+    }
+
+    const pornOrJudol = detectPornOrGamblingContent(text, normalized);
+    if (pornOrJudol.matched) {
+      for (const f of pornOrJudol.flags) flagSet.add(f);
+      if (pornOrJudol.score > maxScore) {
+        maxScore = pornOrJudol.score;
+        primaryReason = pornOrJudol.reason;
       }
     }
 

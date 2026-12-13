@@ -139,4 +139,71 @@ describe('Sprint 2 & Contextual AI NLP Moderation Tests (FR-003 & SDD 4.3)', () 
     expect(contradictoryStatement.status).toBe('flagged');
     expect(contradictoryStatement.flags).toContain('mixed_sentiment');
   });
+
+  it('menandai (flagged) link situs porno langsung, disamarkan, maupun shortlink umpan dewasa', async () => {
+    const directPorn = await AiModerationService.evaluateText('Nih link gratis https://www.pornhub.com/view_video.php?viewkey=123');
+    expect(directPorn.isSafe).toBe(false);
+    expect(directPorn.status).toBe('flagged');
+    expect(directPorn.aiScore).toBeGreaterThanOrEqual(0.90);
+    expect(directPorn.flags).toContain('pornography');
+    expect(directPorn.flags).toContain('prohibited_items');
+
+    const obfuscatedPorn = await AiModerationService.evaluateText('Cari aja di p0rnhub[.]com atau xnxx (dot) com lengkap');
+    expect(obfuscatedPorn.isSafe).toBe(false);
+    expect(obfuscatedPorn.status).toBe('flagged');
+    expect(obfuscatedPorn.aiScore).toBeGreaterThanOrEqual(0.90);
+    expect(obfuscatedPorn.flags).toContain('pornography');
+
+    const shortlinkPorn = await AiModerationService.evaluateText('Cek link pemersatu bangsa 18+ di https://bit.ly/abc123');
+    expect(shortlinkPorn.isSafe).toBe(false);
+    expect(shortlinkPorn.status).toBe('flagged');
+    expect(shortlinkPorn.flags).toContain('pornography');
+  });
+
+  it('menandai (flagged) situs, link, dan promosi judi online (judol) termasuk bentuk disamarkan', async () => {
+    const directJudol = await AiModerationService.evaluateText('Gaskeun daftar di https://hokislot88.vip pasti cuan');
+    expect(directJudol.isSafe).toBe(false);
+    expect(directJudol.status).toBe('flagged');
+    expect(directJudol.aiScore).toBeGreaterThanOrEqual(0.90);
+    expect(directJudol.flags).toContain('judol');
+    expect(directJudol.flags).toContain('prohibited_items');
+
+    const obfuscatedToto = await AiModerationService.evaluateText('Pasang angka malam ini di toto4d[.]net atau https://sbobet.com');
+    expect(obfuscatedToto.isSafe).toBe(false);
+    expect(obfuscatedToto.status).toBe('flagged');
+    expect(obfuscatedToto.aiScore).toBeGreaterThanOrEqual(0.90);
+    expect(obfuscatedToto.flags).toContain('judol');
+
+    const promoJudol = await AiModerationService.evaluateText('Kakek zeus mahjong ways scatter hitam auto maxwin jp paus depo 10k wd kilat');
+    expect(promoJudol.isSafe).toBe(false);
+    expect(promoJudol.status).toBe('flagged');
+    expect(promoJudol.flags).toContain('judol');
+
+    const shortlinkJudol = await AiModerationService.evaluateText('Link alternatif gacor hari ini https://s.id/maxwin88');
+    expect(shortlinkJudol.isSafe).toBe(false);
+    expect(shortlinkJudol.status).toBe('flagged');
+    expect(shortlinkJudol.flags).toContain('judol');
+  });
+
+  it('menyetujui (approved) tautan YouTube, tautan kampus, dan kalimat "slot"/"depo" wajar tanpa false positive', async () => {
+    const youtubeLink = await AiModerationService.evaluateText('Dengerin lagu ini pas nugas https://youtu.be/dQw4w9WgXcQ');
+    expect(youtubeLink.isSafe).toBe(true);
+    expect(youtubeLink.status).toBe('approved');
+
+    const youtubeShorts = await AiModerationService.evaluateText('Lucu banget https://www.youtube.com/shorts/abcdefghijk');
+    expect(youtubeShorts.isSafe).toBe(true);
+    expect(youtubeShorts.status).toBe('approved');
+
+    const campusForms = await AiModerationService.evaluateText(
+      'Daftar slot bimbingan skripsi di https://forms.gle/xyz123 atau https://bit.ly/seminar-itk'
+    );
+    expect(campusForms.isSafe).toBe(true);
+    expect(campusForms.status).toBe('approved');
+
+    const dailyWords = await AiModerationService.evaluateText(
+      'Slot parkir gedung A penuh, habis beli depo air galon buat kos dan cek alphabet.com'
+    );
+    expect(dailyWords.isSafe).toBe(true);
+    expect(dailyWords.status).toBe('approved');
+  });
 });

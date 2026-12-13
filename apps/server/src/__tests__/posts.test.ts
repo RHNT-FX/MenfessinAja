@@ -262,6 +262,70 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(json.data.length).toBeGreaterThanOrEqual(3);
       expect(json.data.some((c: any) => c.id === childReplyId && c.parent_id === rootCommentId)).toBe(true);
     });
+
+    it('menolak komentar yang mengandung link situs porno atau judi online (422)', async () => {
+      const pornCommentRes = await app.request(`/api/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          isi_komentar: 'Cek video lengkapnya di https://pornhub.com/watch?v=123',
+        }),
+      });
+      expect(pornCommentRes.status).toBe(422);
+
+      const judolCommentRes = await app.request(`/api/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          isi_komentar: 'Gabung situs slot gacor https://hokislot88.vip anti rungkad',
+        }),
+      });
+      expect(judolCommentRes.status).toBe(422);
+    });
+  });
+
+  describe('POST /api/posts/menfess Anti-Porn & Anti-Judol', () => {
+    it('menahan kiriman menfess berisi link situs judol/porno menjadi flagged (202 Accepted)', async () => {
+      const judolPostRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Promo maxwin slot88 daftar di https://hokislot88.vip sekarang!',
+          category_pill: 'Curhat',
+        }),
+      });
+
+      expect(judolPostRes.status).toBe(202);
+      const judolJson = await judolPostRes.json();
+      expect(judolJson.flagged).toBe(true);
+      expect(judolJson.data.status).toBe('flagged');
+
+      const pornPostRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Ada yang mau nonton bareng xnxx[.]com malam ini?',
+          category_pill: 'Tanya',
+        }),
+      });
+
+      expect(pornPostRes.status).toBe(202);
+      const pornJson = await pornPostRes.json();
+      expect(pornJson.flagged).toBe(true);
+      expect(pornJson.data.status).toBe('flagged');
+    });
   });
 
   describe('POST /api/posts/:id/report (Laporkan Kiriman)', () => {
