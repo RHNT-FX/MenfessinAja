@@ -64,6 +64,40 @@ export interface PostWithMeta extends Post {
   author_status?: string;
 }
 
+const REPLY_PREFIX_REGEX = /^\[\[reply:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\]\]\s*/;
+
+function encodeFallbackReply(isiKomentar: string, parentId?: string | null): string {
+  const cleanText = isiKomentar.replace(REPLY_PREFIX_REGEX, '').trim();
+  if (!parentId) return cleanText;
+  return `[[reply:${parentId}]] ${cleanText}`;
+}
+
+function normalizeCommentRow(row: any): Comment {
+  const rawContent = String(row?.isi_komentar || '');
+  const match = rawContent.match(REPLY_PREFIX_REGEX);
+  const decodedParentId = match ? match[1] : null;
+  const cleanContent = match ? rawContent.replace(REPLY_PREFIX_REGEX, '') : rawContent;
+
+  return {
+    id: String(row.id),
+    post_id: String(row.post_id),
+    user_id: String(row.user_id),
+    parent_id: row.parent_id ?? decodedParentId ?? null,
+    isi_komentar: cleanContent,
+    created_at: String(row.created_at),
+  };
+}
+
+function isMissingParentIdColumnError(error: any): boolean {
+  const code = String(error?.code || '');
+  const msg = String(error?.message || '').toLowerCase();
+  return (
+    code === 'PGRST204' ||
+    code === '42703' ||
+    (msg.includes('parent_id') && (msg.includes('column') || msg.includes('schema cache')))
+  );
+}
+
 export class PostRepository {
   /**
    * Membuat postingan baru
@@ -422,13 +456,41 @@ export class PostRepository {
   }
 
   /**
-   * Menambahkan komentar ke postingan
+   * Mengambil satu komentar berdasarkan ID & post_id untuk validasi balasan
    */
-  static async addComment(postId: string, userId: string, isiKomentar: string): Promise<Comment> {
+  static async findCommentById(commentId: string, postId: string): Promise<Comment | null> {
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase
+        .from('comments')
+        .select('*')
+        .eq('id', commentId)
+        .eq('post_id', postId)
+        .maybeSingle();
+
+      if (!error && data) {
+        return normalizeCommentRow(data);
+      }
+      return null;
+    }
+
+    const found = mockComments.find((c) => c.id === commentId && c.post_id === postId);
+    return found ? normalizeCommentRow(found) : null;
+  }
+
+  /**
+   * Menambahkan komentar (atau balasan komentar) ke postingan
+   */
+  static async addComment(
+    postId: string,
+    userId: string,
+    isiKomentar: string,
+    parentId?: string | null
+  ): Promise<Comment> {
     const comment: Comment = {
       id: crypto.randomUUID(),
       post_id: postId,
       user_id: userId,
+      parent_id: parentId || null,
       isi_komentar: isiKomentar,
       created_at: new Date().toISOString(),
     };
@@ -440,6 +502,7 @@ export class PostRepository {
           id: comment.id,
           post_id: comment.post_id,
           user_id: comment.user_id,
+          parent_id: comment.parent_id,
           isi_komentar: comment.isi_komentar,
           created_at: comment.created_at,
         })
@@ -447,8 +510,29 @@ export class PostRepository {
         .single();
 
       if (!error && data) {
-        return data as Comment;
+        return normalizeCommentRow(data);
       }
+
+      if (isMissingParentIdColumnError(error)) {
+        const { data: retryData, error: retryError } = await supabase
+          .from('comments')
+          .insert({
+            id: comment.id,
+            post_id: comment.post_id,
+            user_id: comment.user_id,
+            isi_komentar: encodeFallbackReply(comment.isi_komentar, comment.parent_id),
+            created_at: comment.created_at,
+          })
+          .select()
+          .single();
+
+        if (!retryError && retryData) {
+          return normalizeCommentRow(retryData);
+        }
+        throw new Error(retryError?.message || 'Gagal menyimpan komentar');
+      }
+
+      throw new Error(error?.message || 'Gagal menyimpan komentar');
     }
 
     mockComments.push(comment);
@@ -467,12 +551,13 @@ export class PostRepository {
         .order('created_at', { ascending: true });
 
       if (!error && data) {
-        return data as Comment[];
+        return data.map((row) => normalizeCommentRow(row));
       }
     }
 
     return mockComments
       .filter((c) => c.post_id === postId)
-      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      .map((row) => normalizeCommentRow(row));
   }
 }

@@ -402,7 +402,12 @@ export class PostController {
         }, 400);
       }
 
-      const comment = await PostService.addComment(postId, user.id, parseResult.data.isi_komentar);
+      const comment = await PostService.addComment(
+        postId,
+        user.id,
+        parseResult.data.isi_komentar,
+        parseResult.data.parent_id ?? null
+      );
 
       return c.json({
         success: true,
@@ -410,7 +415,7 @@ export class PostController {
         data: comment,
       }, 201);
     } catch (err: any) {
-      const status = err.message?.includes('ditolak oleh AI') ? 422 : 500;
+      const status = err.statusCode || (err.message?.includes('ditolak oleh AI') ? 422 : 500);
       return c.json({ success: false, error: err.message || 'Gagal menambahkan komentar' }, status);
     }
   }

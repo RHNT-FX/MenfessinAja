@@ -158,6 +158,8 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
 
   describe('Komentar Berutas (Comments)', () => {
     const postId = '10000000-0000-0000-0000-000000000001';
+    let rootCommentId = '';
+    let childReplyId = '';
 
     it('berhasil menambahkan komentar yang disanitasi', async () => {
       const res = await app.request(`/api/posts/${postId}/comments`, {
@@ -175,16 +177,90 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       const json = await res.json();
       expect(json.success).toBe(true);
       expect(json.data.isi_komentar).toContain('0852****78');
+      expect(json.data.parent_id ?? null).toBeNull();
+      rootCommentId = json.data.id;
     });
 
-    it('berhasil mengambil daftar komentar pada postingan', async () => {
+    it('berhasil membalas komentar utama (threaded reply)', async () => {
+      const res = await app.request(`/api/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          isi_komentar: 'Setuju banget kak!',
+          parent_id: rootCommentId,
+        }),
+      });
+
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.success).toBe(true);
+      expect(json.data.parent_id).toBe(rootCommentId);
+      childReplyId = json.data.id;
+    });
+
+    it('berhasil membalas balasan komentar lain (saling balas bertingkat)', async () => {
+      const res = await app.request(`/api/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          isi_komentar: 'Iya sama-sama, semangat kuliahnya!',
+          parent_id: childReplyId,
+        }),
+      });
+
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.success).toBe(true);
+      expect(json.data.parent_id).toBe(childReplyId);
+    });
+
+    it('menolak balasan ke parent_id UUID yang tidak ada pada postingan (404)', async () => {
+      const res = await app.request(`/api/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          isi_komentar: 'Balasan ke komentar fiktif',
+          parent_id: '99999999-9999-4999-8999-999999999999',
+        }),
+      });
+
+      expect(res.status).toBe(404);
+    });
+
+    it('menolak parent_id yang bukan format UUID valid (400)', async () => {
+      const res = await app.request(`/api/posts/${postId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          isi_komentar: 'Balasan invalid',
+          parent_id: 'bukan-uuid',
+        }),
+      });
+
+      expect(res.status).toBe(400);
+    });
+
+    it('berhasil mengambil daftar komentar beserta relasi parent_id pada postingan', async () => {
       const res = await app.request(`/api/posts/${postId}/comments`);
       expect(res.status).toBe(200);
 
       const json = await res.json();
       expect(json.success).toBe(true);
       expect(Array.isArray(json.data)).toBe(true);
-      expect(json.data.length).toBeGreaterThanOrEqual(1);
+      expect(json.data.length).toBeGreaterThanOrEqual(3);
+      expect(json.data.some((c: any) => c.id === childReplyId && c.parent_id === rootCommentId)).toBe(true);
     });
   });
 

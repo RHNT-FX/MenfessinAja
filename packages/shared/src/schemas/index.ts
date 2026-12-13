@@ -68,7 +68,8 @@ export const CreateLostFoundSchema = z.object({
 });
 
 export const CreateCommentSchema = z.object({
-  isi_komentar: z.string().min(1, 'Komentar tidak boleh kosong').max(1000, 'Komentar maksimal 1000 karakter')
+  isi_komentar: z.string().min(1, 'Komentar tidak boleh kosong').max(1000, 'Komentar maksimal 1000 karakter'),
+  parent_id: z.string().uuid('ID komentar yang dibalas tidak valid').optional().nullable()
 });
 
 export const REPORT_REASON_CATEGORIES = [

@@ -9,6 +9,7 @@
 // =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
+import MenfessCommentsModal, { type CommentModalPost } from '@/components/menfess/MenfessCommentsModal.vue';
 import MenfessComposerBar from '@/components/menfess/MenfessComposerBar.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import TurnstileWidget from '@/components/common/TurnstileWidget.vue';
@@ -33,7 +34,6 @@ import {
   Loader2,
   MessageSquare,
   QrCode,
-  Send,
   Sparkles,
   Trash2,
   Wand2,
@@ -438,8 +438,25 @@ const isCommentsOpen = ref(false);
 const activeCommentPost = ref<FeedPost | null>(null);
 const postComments = ref<Comment[]>([]);
 const isLoadingComments = ref(false);
-const newCommentText = ref('');
+const commentSubmitError = ref('');
 const isSubmittingComment = ref(false);
+
+const activeCommentModalPost = computed<CommentModalPost | null>(() => {
+  const post = activeCommentPost.value;
+  if (!post) return null;
+  return {
+    id: post.id,
+    user_id: post.user_id,
+    teks_konten: post.teks_konten,
+    media_url: post.media_url,
+    created_at: post.created_at,
+    upvotes_count: post.upvotes_count,
+    comments_count: post.comments_count,
+    topicLabel: getPostTopicKey(post.extra_meta?.category_pill),
+    isSuperchat: isSuperchatActive(post),
+    superchatRemaining: getSuperchatRemainingLabel(post)
+  };
+});
 
 onMounted(() => {
   loadPosts();
@@ -760,7 +777,7 @@ async function openComments(post: FeedPost) {
   activeCommentPost.value = post;
   isCommentsOpen.value = true;
   postComments.value = [];
-  newCommentText.value = '';
+  commentSubmitError.value = '';
   isLoadingComments.value = true;
 
   try {
@@ -775,8 +792,9 @@ async function openComments(post: FeedPost) {
   }
 }
 
-async function submitComment() {
-  if (!newCommentText.value.trim() || !activeCommentPost.value || isSubmittingComment.value) return;
+async function submitComment(payload: { isi_komentar: string; parent_id: string | null }) {
+  const cleanText = payload.isi_komentar.trim();
+  if (!cleanText || !activeCommentPost.value || isSubmittingComment.value) return;
 
   if (!authStore.isAuthenticated) {
     router.push('/login');
@@ -784,12 +802,13 @@ async function submitComment() {
   }
 
   isSubmittingComment.value = true;
-  const commentPayload = newCommentText.value;
+  commentSubmitError.value = '';
   try {
     const res = await apiFetch(`/api/posts/${activeCommentPost.value.id}/comments`, {
       method: 'POST',
       body: JSON.stringify({
-        isi_komentar: commentPayload
+        isi_komentar: cleanText,
+        parent_id: payload.parent_id
       })
     });
 
@@ -798,15 +817,15 @@ async function submitComment() {
       postComments.value.push({
         id: commentItem.id || 'c-' + Date.now(),
         post_id: activeCommentPost.value.id,
-        user_id: authStore.user?.id || '00000000-0000-0000-0000-000000000002',
-        isi_komentar: commentItem.isi_komentar || commentItem.konten || commentPayload,
+        user_id: commentItem.user_id || authStore.user?.id || '00000000-0000-0000-0000-000000000002',
+        parent_id: commentItem.parent_id ?? payload.parent_id ?? null,
+        isi_komentar: commentItem.isi_komentar || commentItem.konten || cleanText,
         created_at: commentItem.created_at || new Date().toISOString()
       });
       activeCommentPost.value.comments_count = (activeCommentPost.value.comments_count || 0) + 1;
-      newCommentText.value = '';
     }
   } catch (err: any) {
-    alert(err.message || 'Gagal mengirim komentar');
+    commentSubmitError.value = err.message || 'Gagal mengirim komentar';
   } finally {
     isSubmittingComment.value = false;
   }
@@ -1521,78 +1540,20 @@ function handlePostReported(postId: string) {
       </div>
     </div>
 
-    <!-- COMMENTS DRAWER / MODAL -->
-    <div
-      v-if="isCommentsOpen && activeCommentPost"
-      class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-    >
-      <div class="bg-canvas border border-border w-full max-w-lg p-6 rounded-sm shadow-2xl relative my-8 flex flex-col max-h-[85vh]">
-        <!-- Close Button -->
-        <button
-          @click="isCommentsOpen = false"
-          class="absolute top-4 right-4 text-ink-muted hover:text-ink p-1 transition-colors"
-        >
-          <X class="w-5 h-5" />
-        </button>
-
-        <div class="mb-4 pr-6">
-          <div class="text-[10px] font-bold text-primary uppercase tracking-wider mb-1">
-            DISKUSI & KOMENTAR
-          </div>
-          <p class="font-serif text-sm text-ink line-clamp-2">
-            “{{ activeCommentPost.teks_konten }}”
-          </p>
-        </div>
-
-        <!-- Comments List Area -->
-        <div class="flex-1 overflow-y-auto border-t border-b border-border py-4 space-y-3 min-h-[160px]">
-          <div v-if="isLoadingComments" class="text-center py-6 text-xs text-ink-muted flex flex-col items-center gap-1.5">
-            <Loader2 class="w-4 h-4 animate-spin text-primary" />
-            <span>Memuat komentar...</span>
-          </div>
-
-          <div v-else-if="postComments.length === 0" class="text-center py-6 text-xs text-ink-muted">
-            Belum ada komentar. Berikan tanggapan pertamamu!
-          </div>
-
-          <div
-            v-else
-            v-for="comment in postComments"
-            :key="comment.id"
-            class="p-3 bg-surface border border-border rounded-sm text-xs"
-          >
-            <div class="flex items-center justify-between text-[10px] text-ink-muted mb-1">
-              <span class="font-semibold text-ink">Anonim</span>
-              <span>{{ formatRelativeTime(comment.created_at) }}</span>
-            </div>
-            <p class="text-ink leading-relaxed">
-              {{ comment.isi_komentar }}
-            </p>
-          </div>
-        </div>
-
-        <!-- Add Comment Input -->
-        <div class="pt-4 flex items-center gap-2">
-          <input
-            v-model="newCommentText"
-            @keyup.enter="submitComment"
-            type="text"
-            placeholder="Tulis balasan anonim..."
-            class="flex-1 p-2 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink"
-            :disabled="isSubmittingComment"
-          />
-          <button
-            @click="submitComment"
-            :disabled="!newCommentText.trim() || isSubmittingComment"
-            class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white p-2 rounded-sm transition-all disabled:opacity-50"
-            title="Kirim"
-          >
-            <Loader2 v-if="isSubmittingComment" class="w-4 h-4 animate-spin" />
-            <Send v-else class="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- MODAL DISKUSI & KOMENTAR BERUTAS -->
+    <MenfessCommentsModal
+      :open="isCommentsOpen"
+      :post="activeCommentModalPost"
+      :comments="postComments"
+      :is-loading="isLoadingComments"
+      :is-submitting="isSubmittingComment"
+      :submit-error="commentSubmitError"
+      :is-authenticated="authStore.isAuthenticated"
+      :current-user-id="authStore.user?.id"
+      @close="isCommentsOpen = false"
+      @submit="submitComment"
+      @login="router.push('/login')"
+    />
 
     <!-- MODAL LAPORKAN MENFESS -->
     <ReportPostModal

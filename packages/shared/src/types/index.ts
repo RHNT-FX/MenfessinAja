@@ -72,6 +72,7 @@ export interface Comment {
   id: string;
   post_id: string;
   user_id: string;
+  parent_id?: string | null;
   isi_komentar: string;
   created_at: string;
 }

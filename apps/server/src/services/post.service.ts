@@ -413,17 +413,40 @@ export class PostService {
   }
 
   /**
-   * Menambahkan komentar dengan sanitasi privasi & moderasi AI kontekstual
+   * Menambahkan komentar (atau balasan) dengan sanitasi privasi & moderasi AI kontekstual
    */
-  static async addComment(postId: string, userId: string, rawContent: string): Promise<Comment> {
-    const { sanitizedText } = sanitizeContent(rawContent);
+  static async addComment(
+    postId: string,
+    userId: string,
+    rawContent: string,
+    parentId?: string | null
+  ): Promise<Comment> {
+    const cleanedContent = rawContent.replace(/^\[\[reply:[^\]]*\]\]\s*/i, '').trim();
+    if (!cleanedContent) {
+      const err = new Error('Komentar tidak boleh kosong') as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (parentId) {
+      const parentComment = await PostRepository.findCommentById(parentId, postId);
+      if (!parentComment) {
+        const err = new Error('Komentar yang dibalas tidak ditemukan pada postingan ini') as Error & {
+          statusCode?: number;
+        };
+        err.statusCode = 404;
+        throw err;
+      }
+    }
+
+    const { sanitizedText } = sanitizeContent(cleanedContent);
     const moderation = await AiModerationService.evaluateText(sanitizedText);
     if (!moderation.isSafe) {
       throw new Error(
         `Komentar ditolak oleh AI Moderator: ${moderation.reason || 'Mengandung bahasa tidak pantas atau melanggar pedoman komunitas.'}`
       );
     }
-    return PostRepository.addComment(postId, userId, sanitizedText);
+    return PostRepository.addComment(postId, userId, sanitizedText, parentId || null);
   }
 
   /**
