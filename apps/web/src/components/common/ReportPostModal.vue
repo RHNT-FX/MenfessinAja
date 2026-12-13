@@ -7,7 +7,7 @@
 import { apiFetch } from '@/utils/api';
 import type { ReportReasonCategory } from '@menfessin-aja/shared';
 import { AlertTriangle, CheckCircle2, Flag, Loader2, X } from 'lucide-vue-next';
-import { ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps<{
   open: boolean;
@@ -54,10 +54,23 @@ const detailNote = ref('');
 const isSubmitting = ref(false);
 const errorMsg = ref('');
 const successMsg = ref('');
+let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearAutoCloseTimer() {
+  if (autoCloseTimer) {
+    clearTimeout(autoCloseTimer);
+    autoCloseTimer = null;
+  }
+}
+
+onBeforeUnmount(() => {
+  clearAutoCloseTimer();
+});
 
 watch(
   () => props.open,
   (isOpen) => {
+    clearAutoCloseTimer();
     if (isOpen) {
       selectedReason.value = 'doxxing';
       detailNote.value = '';
@@ -88,7 +101,8 @@ async function submitReport() {
       successMsg.value =
         res.message || 'Laporan berhasil dikirim! Tim moderator akan meninjau kiriman ini.';
       emit('reported', props.postId);
-      setTimeout(() => {
+      clearAutoCloseTimer();
+      autoCloseTimer = setTimeout(() => {
         emit('close');
       }, 1400);
     } else {

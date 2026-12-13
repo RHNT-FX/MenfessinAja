@@ -41,7 +41,9 @@ export async function apiFetch<T = any>(endpoint: string, options: FetchOptions 
 
     const errData = await response.json().catch(() => ({}));
     const message = errData.message || errData.error || `Permintaan gagal (${response.status})`;
-    throw new Error(message);
+    const err = new Error(message) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
   } catch (err: any) {
     if (err instanceof Error) {
       throw err;

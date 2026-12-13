@@ -138,11 +138,13 @@ export function getYouTubeThumbnailCandidates(
 export async function fetchYouTubeOEmbed(
   parsed: ParsedYouTubeLink
 ): Promise<YouTubeOEmbedMeta | null> {
-  if (oEmbedCache.has(parsed.videoId)) {
-    return oEmbedCache.get(parsed.videoId) ?? null;
+  const cacheKey = `${parsed.videoId}:${parsed.isShortUrl ? 'shorts' : 'watch'}`;
+
+  if (oEmbedCache.has(cacheKey)) {
+    return oEmbedCache.get(cacheKey) ?? null;
   }
 
-  const existing = oEmbedInFlight.get(parsed.videoId);
+  const existing = oEmbedInFlight.get(cacheKey);
   if (existing) return existing;
 
   const requestPromise = (async (): Promise<YouTubeOEmbedMeta | null> => {
@@ -153,7 +155,9 @@ export async function fetchYouTubeOEmbed(
       const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(parsed.canonicalUrl)}&format=json`;
       const res = await fetch(endpoint, { signal: controller.signal });
       if (!res.ok) {
-        oEmbedCache.set(parsed.videoId, null);
+        if (res.status === 404 || res.status === 401 || res.status === 403) {
+          oEmbedCache.set(cacheKey, null);
+        }
         return null;
       }
 
@@ -173,17 +177,16 @@ export async function fetchYouTubeOEmbed(
         authorName: typeof data?.author_name === 'string' ? data.author_name : undefined,
         orientation
       };
-      oEmbedCache.set(parsed.videoId, meta);
+      oEmbedCache.set(cacheKey, meta);
       return meta;
     } catch {
-      oEmbedCache.set(parsed.videoId, null);
       return null;
     } finally {
       clearTimeout(timeoutId);
-      oEmbedInFlight.delete(parsed.videoId);
+      oEmbedInFlight.delete(cacheKey);
     }
   })();
 
-  oEmbedInFlight.set(parsed.videoId, requestPromise);
+  oEmbedInFlight.set(cacheKey, requestPromise);
   return requestPromise;
 }

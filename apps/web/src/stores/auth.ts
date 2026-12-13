@@ -118,7 +118,11 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = response.data.user;
       localStorage.setItem('user', JSON.stringify(response.data.user));
       return response.data.user;
-    } catch {
+    } catch (err: any) {
+      if (err?.status === 401) {
+        logout();
+        return null;
+      }
       return user.value;
     }
   }
@@ -141,28 +145,20 @@ export const useAuthStore = defineStore('auth', () => {
   async function updateProfile(newEmail: string) {
     isLoading.value = true;
     try {
-      try {
-        const response = await apiFetch('/api/auth/profile', {
-          method: 'PUT',
-          body: JSON.stringify({ email: newEmail })
-        });
-        if (response.data?.user) {
-          if (response.data.token) {
-            setAuth(response.data.user, response.data.token);
-          } else {
-            user.value = response.data.user;
-            localStorage.setItem('user', JSON.stringify(response.data.user));
-          }
-          return response.data.user;
+      const response = await apiFetch('/api/auth/profile', {
+        method: 'PUT',
+        body: JSON.stringify({ email: newEmail })
+      });
+      if (response.data?.user) {
+        if (response.data.token) {
+          setAuth(response.data.user, response.data.token);
+        } else {
+          user.value = response.data.user;
+          localStorage.setItem('user', JSON.stringify(response.data.user));
         }
-      } catch (err: any) {
-        if (user.value) {
-          user.value.email = newEmail.toLowerCase().trim();
-          localStorage.setItem('user', JSON.stringify(user.value));
-          return user.value;
-        }
-        throw err;
+        return response.data.user;
       }
+      throw new Error(response?.error || response?.message || 'Gagal memperbarui email akun');
     } finally {
       isLoading.value = false;
     }

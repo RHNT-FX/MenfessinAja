@@ -199,7 +199,7 @@ interface CheckoutState {
   token: string;
   redirectUrl: string;
   grossAmount: number;
-  status: 'pending' | 'settlement' | 'expire';
+  status: 'pending' | 'settlement' | 'expire' | 'cancel';
   postId: string;
 }
 
@@ -220,7 +220,8 @@ function startStatusPolling(orderId: string, postId: string) {
   pollInterval = setInterval(async () => {
     try {
       const res = await apiFetch(`/api/transactions/${orderId}/status`);
-      if (res.success && res.data?.transaction?.status_pembayaran === 'settlement') {
+      const txnStatus = res.data?.transaction?.status_pembayaran;
+      if (res.success && txnStatus === 'settlement') {
         if (activeCheckout.value) {
           activeCheckout.value.status = 'settlement';
         }
@@ -243,9 +244,23 @@ function startStatusPolling(orderId: string, postId: string) {
           flagged: false,
           message: '✓ Pembayaran Berhasil! Menfess Anda telah diterbitkan dan disematkan di posisi teratas.'
         };
-        setTimeout(() => {
+        clearAutoCloseTimer();
+        autoCloseTimer = setTimeout(() => {
           closeCreateModal(false);
         }, 1500);
+      } else if (res.success && (txnStatus === 'expire' || txnStatus === 'cancel')) {
+        if (activeCheckout.value) {
+          activeCheckout.value.status = txnStatus;
+        }
+        stopStatusPolling();
+        composeResult.value = {
+          success: false,
+          flagged: false,
+          message:
+            txnStatus === 'expire'
+              ? 'Sesi QRIS Superchat telah kedaluwarsa. Kamu bisa menerbitkannya sebagai Menfess biasa atau membatalkan draf.'
+              : 'Pembayaran QRIS Superchat dibatalkan. Kamu bisa menerbitkannya sebagai Menfess biasa atau membatalkan draf.'
+        };
       }
     } catch {
       // Abaikan error polling berkala
@@ -294,7 +309,8 @@ async function triggerSnapPay(tokenToUse?: string) {
             flagged: false,
             message: '✓ Pembayaran Berhasil! Menfess Anda telah disematkan di posisi teratas.'
           };
-          setTimeout(() => {
+          clearAutoCloseTimer();
+          autoCloseTimer = setTimeout(() => {
             closeCreateModal(false);
           }, 1500);
         },
@@ -336,9 +352,20 @@ async function handleKeepAsNormalPost() {
   const wasId = activeCheckout.value?.postId;
   if (wasId) {
     try {
-      await apiFetch(`/api/posts/${wasId}/publish-regular`, { method: 'POST' });
-    } catch (e) {
-      console.warn('Gagal mengubah ke reguler:', e);
+      const res = await apiFetch(`/api/posts/${wasId}/publish-regular`, { method: 'POST' });
+      if (!res?.success) {
+        alert(res?.error || 'Gagal menerbitkan menfess sebagai kiriman biasa.');
+        return;
+      }
+      if (res.data?.status === 'flagged') {
+        pendingCreatedPost.value = null;
+        closeCreateModal(false);
+        alert('Kiriman Anda disimpan dan masuk antrean moderasi Admin sebelum tayang.');
+        return;
+      }
+    } catch (e: any) {
+      alert(e?.message || 'Gagal menerbitkan menfess sebagai kiriman biasa.');
+      return;
     }
   }
   if (pendingCreatedPost.value) {
@@ -770,12 +797,21 @@ async function handleSubmitPost() {
           await triggerSnapPay(checkoutRes.data.token);
           return;
         }
-      } catch (checkoutErr: any) {
-        console.warn('Gagal checkout superchat:', checkoutErr);
+        await apiFetch(`/api/posts/${postObj.id}`, { method: 'DELETE' }).catch(() => {});
+        pendingCreatedPost.value = null;
         composeResult.value = {
           success: false,
           flagged: false,
-          message: checkoutErr.message || 'Gagal memproses transaksi Superchat'
+          message: checkoutRes?.error || 'Gagal menyiapkan pembayaran QRIS Superchat. Silakan coba kirim ulang.'
+        };
+      } catch (checkoutErr: any) {
+        console.warn('Gagal checkout superchat:', checkoutErr);
+        await apiFetch(`/api/posts/${postObj.id}`, { method: 'DELETE' }).catch(() => {});
+        pendingCreatedPost.value = null;
+        composeResult.value = {
+          success: false,
+          flagged: false,
+          message: checkoutErr.message || 'Gagal memproses transaksi Superchat. Draf dibatalkan, silakan coba lagi.'
         };
       }
     }
@@ -791,7 +827,10 @@ async function handleSubmitPost() {
 }
 
 // Comments handler
+let commentsRequestSeq = 0;
+
 async function openComments(post: FeedPost) {
+  const reqSeq = ++commentsRequestSeq;
   activeCommentPost.value = post;
   isCommentsOpen.value = true;
   postComments.value = [];
@@ -800,13 +839,20 @@ async function openComments(post: FeedPost) {
 
   try {
     const res = await apiFetch(`/api/posts/${post.id}/comments`);
+    if (reqSeq !== commentsRequestSeq || !isCommentsOpen.value || activeCommentPost.value?.id !== post.id) {
+      return;
+    }
     if (res.success && res.data) {
       postComments.value = Array.isArray(res.data) ? res.data : (res.data?.comments || []);
     }
   } catch (err) {
-    console.error('Gagal memuat komentar:', err);
+    if (reqSeq === commentsRequestSeq) {
+      console.error('Gagal memuat komentar:', err);
+    }
   } finally {
-    isLoadingComments.value = false;
+    if (reqSeq === commentsRequestSeq) {
+      isLoadingComments.value = false;
+    }
   }
 }
 

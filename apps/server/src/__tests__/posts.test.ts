@@ -773,4 +773,67 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(jsUrlRes.status).toBe(400);
     });
   });
+
+  describe('Feed Resolved Visibility Regressions (Batch 2)', () => {
+    it('tetap menampilkan kiriman Marketplace (Terjual) & Lost Found (Selesai) di feed publik setelah di-resolve', async () => {
+      const mktCreate = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Sepeda Lipat Terjual Test',
+          deskripsi: 'Kondisi bagus terawat siap pakai',
+          harga: 750000,
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(mktCreate.status).toBe(201);
+      const mktId = (await mktCreate.json()).data.id;
+
+      const mktResolve = await app.request(`/api/posts/${mktId}/resolve`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(mktResolve.status).toBe(200);
+
+      const mktFeed = await app.request('/api/posts?kategori=marketplace&limit=50');
+      expect(mktFeed.status).toBe(200);
+      const mktItems = (await mktFeed.json()).data.items;
+      const resolvedMkt = mktItems.find((p: any) => p.id === mktId);
+      expect(resolvedMkt).toBeDefined();
+      expect(resolvedMkt.status).toBe('resolved');
+
+      const lfCreate = await app.request('/api/posts/lost_found', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Tumbler Biru Ditemukan',
+          lokasi: 'Gedung B',
+          tipe_laporan: 'ditemukan',
+          deskripsi: 'Sudah dikembalikan ke pemiliknya',
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(lfCreate.status).toBe(201);
+      const lfId = (await lfCreate.json()).data.id;
+
+      const lfResolve = await app.request(`/api/posts/${lfId}/resolve`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(lfResolve.status).toBe(200);
+
+      const lfFeed = await app.request('/api/posts?kategori=lost_found&limit=50');
+      expect(lfFeed.status).toBe(200);
+      const lfItems = (await lfFeed.json()).data.items;
+      const resolvedLf = lfItems.find((p: any) => p.id === lfId);
+      expect(resolvedLf).toBeDefined();
+      expect(resolvedLf.status).toBe('resolved');
+    });
+  });
 });

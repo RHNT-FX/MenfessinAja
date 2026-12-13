@@ -38,7 +38,7 @@ import {
   X,
   Zap
 } from 'lucide-vue-next';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 export interface AdminPost extends Post {
@@ -69,7 +69,25 @@ const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>(
 const activeLogDecisionFilter = ref<'semua' | 'approve' | 'flagged_ai' | 'reject'>('semua');
 const activeTxnStatusFilter = ref<'semua' | 'settlement' | 'pending' | 'failed'>('semua');
 const activeTxnFeatureFilter = ref<'semua' | 'superchat' | 'boost_listing'>('semua');
-const searchQuery = ref('');
+const searchQueries = ref<Record<AdminSection, string>>({
+  posts: '',
+  queue: '',
+  users: '',
+  logs: '',
+  transactions: ''
+});
+const searchQuery = computed({
+  get: () => searchQueries.value[activeSection.value] || '',
+  set: (val: string) => {
+    searchQueries.value[activeSection.value] = val;
+  }
+});
+const serverTxnSummary = ref<{
+  totalRevenue: number;
+  settledCount: number;
+  pendingCount: number;
+  failedCount: number;
+} | null>(null);
 
 // State data riil dari backend
 const allPosts = ref<AdminPost[]>([]);
@@ -136,6 +154,37 @@ watch(activeSection, (newSection) => {
   } else if (newSection === 'transactions') {
     loadTransactions();
   }
+});
+
+// Watcher debounce pencarian server untuk tab Kiriman & Pengguna agar live-typing/Backspace responsif
+let postsSearchDebounce: ReturnType<typeof setTimeout> | null = null;
+let usersSearchDebounce: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+  () => searchQueries.value.posts,
+  () => {
+    if (activeSection.value !== 'posts') return;
+    if (postsSearchDebounce) clearTimeout(postsSearchDebounce);
+    postsSearchDebounce = setTimeout(() => {
+      loadAllPosts();
+    }, 300);
+  }
+);
+
+watch(
+  () => searchQueries.value.users,
+  () => {
+    if (activeSection.value !== 'users') return;
+    if (usersSearchDebounce) clearTimeout(usersSearchDebounce);
+    usersSearchDebounce = setTimeout(() => {
+      loadUsers();
+    }, 300);
+  }
+);
+
+onUnmounted(() => {
+  if (postsSearchDebounce) clearTimeout(postsSearchDebounce);
+  if (usersSearchDebounce) clearTimeout(usersSearchDebounce);
 });
 
 // Watcher untuk filter postingan
@@ -296,6 +345,7 @@ async function loadTransactions() {
         : [];
       transactions.value = items;
       totalTransactions.value = Number(res.data.total ?? items.length);
+      serverTxnSummary.value = res.data.summary || null;
       adminBadges.setCounts({ transactions: totalTransactions.value });
     }
   } catch (err: any) {
@@ -416,6 +466,27 @@ async function handleDeletePost(post: AdminPost) {
   }
 }
 
+function syncUserStatusLocally(userId: string, nextStatus: UserStatus) {
+  allPosts.value.forEach((p) => {
+    if (p.user_id === userId) p.author_status = nextStatus;
+  });
+  flaggedPosts.value.forEach((p) => {
+    if (p.user_id === userId) p.author_status = nextStatus;
+  });
+  approvedQueuePosts.value.forEach((p) => {
+    if (p.user_id === userId) p.author_status = nextStatus;
+  });
+  rejectedQueuePosts.value.forEach((p) => {
+    if (p.user_id === userId) p.author_status = nextStatus;
+  });
+  if (selectedPost.value?.user_id === userId) {
+    selectedPost.value.author_status = nextStatus;
+  }
+  usersList.value.forEach((u) => {
+    if (u.id === userId) u.status = nextStatus;
+  });
+}
+
 // Beri flag / tanda peringatan (suspend) ke akun
 async function handleFlagUser(userId: string, userEmail?: string) {
   if (isProcessing.value) return;
@@ -438,13 +509,7 @@ async function handleFlagUser(userId: string, userEmail?: string) {
 
     if (res.success) {
       showFeedback('info', `⚠ Akun ${userEmail || userId} berhasil diberi flag (status: suspended).`);
-      // Update status lokal
-      allPosts.value.forEach((p) => {
-        if (p.user_id === userId) p.author_status = 'suspended';
-      });
-      usersList.value.forEach((u) => {
-        if (u.id === userId) u.status = 'suspended';
-      });
+      syncUserStatusLocally(userId, 'suspended');
       loadAuditLogs();
     }
   } catch (err: any) {
@@ -476,13 +541,7 @@ async function handleBanUser(userId: string, userEmail?: string) {
 
     if (res.success) {
       showFeedback('danger', `✕ Akun ${userEmail || userId} berhasil diblokir secara permanen.`);
-      // Update status lokal
-      allPosts.value.forEach((p) => {
-        if (p.user_id === userId) p.author_status = 'banned';
-      });
-      usersList.value.forEach((u) => {
-        if (u.id === userId) u.status = 'banned';
-      });
+      syncUserStatusLocally(userId, 'banned');
       loadAuditLogs();
     }
   } catch (err: any) {
@@ -510,13 +569,7 @@ async function handleUnbanUser(userId: string, userEmail?: string) {
 
     if (res.success) {
       showFeedback('success', `✓ Status akun ${userEmail || userId} berhasil dipulihkan menjadi aktif.`);
-      // Update status lokal
-      allPosts.value.forEach((p) => {
-        if (p.user_id === userId) p.author_status = 'active';
-      });
-      usersList.value.forEach((u) => {
-        if (u.id === userId) u.status = 'active';
-      });
+      syncUserStatusLocally(userId, 'active');
       loadAuditLogs();
     }
   } catch (err: any) {
@@ -625,6 +678,25 @@ const queueCounts = computed(() => {
   };
 });
 
+// Filter daftar kiriman di tab Semua Kiriman (dukung judul, ID, email, kategori, & teks)
+const filteredAllPosts = computed(() => {
+  const q = searchQueries.value.posts.trim().toLowerCase();
+  if (!q) return allPosts.value;
+  return allPosts.value.filter((p) => {
+    const hay = [
+      p.id,
+      p.kategori,
+      p.teks_konten,
+      p.author_email,
+      String(p.extra_meta?.judul || '')
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+});
+
 // Filter antrean lokal berdasarkan status bucket (Waiting/ACC/Rejected), kategori konten, & pencarian
 const filteredFlaggedPosts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
@@ -685,6 +757,10 @@ const filteredAuditLogs = computed(() => {
 
 // Statistik & filter riwayat transaksi QRIS
 const txnStats = computed(() => {
+  if (serverTxnSummary.value) {
+    return serverTxnSummary.value;
+  }
+
   let totalRevenue = 0;
   let settledCount = 0;
   let pendingCount = 0;
@@ -1022,7 +1098,7 @@ function formatTime(isoStr: string) {
 
         <!-- Empty State -->
         <div
-          v-else-if="allPosts.length === 0"
+          v-else-if="filteredAllPosts.length === 0"
           class="p-12 text-center bg-surface border border-dashed border-border rounded-sm text-xs text-ink-muted space-y-2"
         >
           <CheckCircle2 class="w-8 h-8 text-emerald-600 mx-auto" />
@@ -1033,7 +1109,7 @@ function formatTime(isoStr: string) {
         <!-- Posts List -->
         <div v-else class="space-y-3">
           <div
-            v-for="post in allPosts"
+            v-for="post in filteredAllPosts"
             :key="post.id"
             class="bg-surface border border-border rounded-sm p-4 text-xs transition-shadow hover:shadow-xs space-y-3"
           >
@@ -1179,9 +1255,9 @@ function formatTime(isoStr: string) {
               <span class="font-mono text-[10px] text-ink-muted">ID: {{ post.id }}</span>
 
               <div class="flex flex-wrap items-center gap-2">
-                <!-- Quick Jump ke Antrean Moderasi jika status flagged -->
+                <!-- Quick Jump ke Antrean Moderasi jika status flagged atau punya laporan warga tertunda -->
                 <button
-                  v-if="post.status === 'flagged'"
+                  v-if="post.status === 'flagged' || Boolean(post.extra_meta?.pending_report_review)"
                   @click="openPostInQueue(post)"
                   class="px-2.5 py-1.5 bg-primary hover:bg-primary-hover text-white rounded-sm font-semibold text-[11px] flex items-center gap-1.5 transition-colors"
                   title="Tinjau dan ACC/Tolak kiriman ini di Antrean Moderasi"

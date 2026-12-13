@@ -174,7 +174,10 @@ export class TransactionController {
       const status = c.req.query('status') || undefined;
       const offset = (page - 1) * limit;
 
-      const result = await TransactionRepository.getAll(limit, offset, status);
+      const [result, summary] = await Promise.all([
+        TransactionRepository.getAll(limit, offset, status),
+        TransactionRepository.getSummary(),
+      ]);
 
       return c.json({
         success: true,
@@ -183,7 +186,8 @@ export class TransactionController {
           total: result.total,
           page,
           limit,
-          has_more: offset + limit < result.total
+          has_more: offset + limit < result.total,
+          summary,
         }
       });
     } catch (err: any) {

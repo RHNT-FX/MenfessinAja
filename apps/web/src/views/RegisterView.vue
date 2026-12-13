@@ -37,6 +37,7 @@ const agreePolicy = ref(true);
 const turnstileToken = ref('');
 const isSubmitting = ref(false);
 const isResending = ref(false);
+const isRedirecting = ref(false);
 const regError = ref('');
 const regSuccess = ref('');
 
@@ -46,6 +47,7 @@ const otpDigits = ref<string[]>(['', '', '', '', '', '']);
 const otpInputsRef = ref<(HTMLInputElement | null)[]>([]);
 const resendCountdown = ref(0);
 let countdownInterval: ReturnType<typeof setInterval> | null = null;
+let redirectTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearCountdown() {
   if (countdownInterval) {
@@ -68,6 +70,10 @@ function startResendCountdown(seconds = 60) {
 
 onBeforeUnmount(() => {
   clearCountdown();
+  if (redirectTimer) {
+    clearTimeout(redirectTimer);
+    redirectTimer = null;
+  }
 });
 
 // Real-time Validations
@@ -113,6 +119,7 @@ function handleOtpInput(idx: number, event: Event) {
 
   if (!digitsOnly) {
     otpDigits.value[idx] = '';
+    input.value = '';
     return;
   }
 
@@ -124,12 +131,14 @@ function handleOtpInput(idx: number, event: Event) {
         otpDigits.value[idx + offset] = ch;
       }
     });
+    input.value = otpDigits.value[idx] || '';
     const nextFocus = Math.min(5, idx + chars.length);
     otpInputsRef.value[nextFocus]?.focus();
     return;
   }
 
   otpDigits.value[idx] = digitsOnly;
+  input.value = digitsOnly;
   if (idx < 5) {
     otpInputsRef.value[idx + 1]?.focus();
   }
@@ -248,7 +257,7 @@ function handleBackToForm() {
 }
 
 async function handleVerifyAndRegister() {
-  if (!isOtpComplete.value || isSubmitting.value) return;
+  if (!isOtpComplete.value || isSubmitting.value || isRedirecting.value) return;
 
   regError.value = '';
   regSuccess.value = '';
@@ -263,8 +272,9 @@ async function handleVerifyAndRegister() {
       otpToken.value
     );
     clearCountdown();
+    isRedirecting.value = true;
     regSuccess.value = 'Email terverifikasi & akun berhasil dibuat! Mengalihkan ke beranda...';
-    setTimeout(() => {
+    redirectTimer = setTimeout(() => {
       router.push('/');
     }, 1000);
   } catch (err: any) {
@@ -396,7 +406,7 @@ async function handleVerifyAndRegister() {
           <div class="space-y-2.5 pt-1">
             <button
               type="submit"
-              :disabled="!isOtpComplete || isSubmitting"
+              :disabled="!isOtpComplete || isSubmitting || isRedirecting"
               class="w-full bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold py-3 px-4 rounded-sm transition-all flex items-center justify-center gap-2 shadow-xs disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
             >
               <Loader2 v-if="isSubmitting" class="w-3.5 h-3.5 animate-spin" />

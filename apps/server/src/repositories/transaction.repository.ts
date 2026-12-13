@@ -11,6 +11,13 @@ import { UserRepository } from './user.repository.js';
 // In-memory mock store untuk pengujian dan demo offline
 const mockTransactions = new Map<string, Transaction>();
 
+export interface TransactionSummary {
+  totalRevenue: number;
+  settledCount: number;
+  pendingCount: number;
+  failedCount: number;
+}
+
 function inferFeatureType(orderId: string, postKategori?: string): 'superchat' | 'boost_listing' {
   if (postKategori === 'marketplace' || String(orderId).toUpperCase().includes('BOOST')) {
     return 'boost_listing';
@@ -317,6 +324,49 @@ export class TransactionRepository {
       items: enriched,
       total: all.length
     };
+  }
+
+  /**
+   * Menghitung ringkasan agregat seluruh transaksi QRIS (tanpa terpotong limit halaman)
+   */
+  static async getSummary(): Promise<TransactionSummary> {
+    let rows: Array<{ gross_amount: number | string; status_pembayaran: string }> = [];
+
+    if (isSupabaseConfigured) {
+      const { data, error } = await supabase
+        .from('transactions')
+        .select('gross_amount, status_pembayaran');
+
+      if (error) {
+        console.error('[TransactionRepository] Gagal mengambil ringkasan transaksi:', error.message);
+        throw new Error(`Gagal memuat ringkasan transaksi: ${error.message}`);
+      }
+      rows = data || [];
+    } else {
+      rows = Array.from(mockTransactions.values()).map((t) => ({
+        gross_amount: t.gross_amount,
+        status_pembayaran: t.status_pembayaran,
+      }));
+    }
+
+    let totalRevenue = 0;
+    let settledCount = 0;
+    let pendingCount = 0;
+    let failedCount = 0;
+
+    for (const row of rows) {
+      const amount = Number(row.gross_amount || 0);
+      if (row.status_pembayaran === 'settlement') {
+        settledCount++;
+        totalRevenue += amount;
+      } else if (row.status_pembayaran === 'pending') {
+        pendingCount++;
+      } else {
+        failedCount++;
+      }
+    }
+
+    return { totalRevenue, settledCount, pendingCount, failedCount };
   }
 
   /**

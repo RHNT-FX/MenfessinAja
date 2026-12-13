@@ -148,6 +148,13 @@ watch(
   () => [props.open, props.file] as const,
   async ([isOpen, file]) => {
     if (!isOpen || !file) {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      isDragging.value = false;
+      activePointerId = null;
+      revokeCurrentUrl();
       return;
     }
     loadError.value = '';

@@ -230,7 +230,9 @@ export class PostService {
   }
 
   /**
-   * Mengambil linimasa menfess approved
+   * Mengambil linimasa publik:
+   * - Menfess: hanya status 'approved'
+   * - Marketplace & Lost Found: 'approved' serta 'resolved'/'sold' agar item terjual/selesai tetap tampil
    */
   static async getPosts(options: {
     kategori?: PostCategory;
@@ -239,6 +241,13 @@ export class PostService {
     search?: string;
     userId?: string;
   }): Promise<{ posts: PostWithMeta[]; total: number }> {
+    if (options.kategori === 'marketplace' || options.kategori === 'lost_found') {
+      return PostRepository.findAll({
+        ...options,
+        statuses: ['approved', 'resolved', 'sold'],
+      });
+    }
+
     return PostRepository.findAll({
       ...options,
       status: 'approved',

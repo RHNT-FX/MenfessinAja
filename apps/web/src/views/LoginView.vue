@@ -135,6 +135,7 @@ function handleOtpInput(idx: number, event: Event) {
   const digitsOnly = input.value.replace(/\D/g, '');
   if (!digitsOnly) {
     otpDigits.value[idx] = '';
+    input.value = '';
     return;
   }
   if (digitsOnly.length > 1) {
@@ -142,11 +143,13 @@ function handleOtpInput(idx: number, event: Event) {
     chars.forEach((ch, offset) => {
       if (idx + offset < 6) otpDigits.value[idx + offset] = ch;
     });
+    input.value = otpDigits.value[idx] || '';
     const nextFocus = Math.min(5, idx + chars.length);
     otpInputsRef.value[nextFocus]?.focus();
     return;
   }
   otpDigits.value[idx] = digitsOnly;
+  input.value = digitsOnly;
   if (idx < 5) otpInputsRef.value[idx + 1]?.focus();
 }
 
@@ -310,7 +313,19 @@ async function handleLogin() {
 
   try {
     const user = await authStore.login(email.value.trim(), password.value, turnstileToken.value);
-    if (user?.role === 'admin') {
+    const rawRedirect = Array.isArray(route.query.redirect)
+      ? route.query.redirect[0]
+      : route.query.redirect;
+    const safeRedirect =
+      typeof rawRedirect === 'string' &&
+      rawRedirect.startsWith('/') &&
+      !rawRedirect.startsWith('//')
+        ? rawRedirect
+        : '';
+
+    if (safeRedirect && (!safeRedirect.startsWith('/admin') || user?.role === 'admin')) {
+      router.push(safeRedirect);
+    } else if (user?.role === 'admin') {
       router.push('/admin');
     } else {
       router.push('/');

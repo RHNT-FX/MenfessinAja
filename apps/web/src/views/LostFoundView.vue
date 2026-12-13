@@ -80,10 +80,17 @@ const formCiriError = computed(() => {
   return '';
 });
 
+function handleWaInput(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const cleaned = input.value.replace(/\D/g, '').slice(0, 14);
+  formWa.value = cleaned;
+  input.value = cleaned;
+}
+
 const formWaError = computed(() => {
   if (!formWa.value.trim()) return 'Nomor WhatsApp wajib diisi';
-  if (!/^08\d{8,11}$/.test(formWa.value) && !/^628\d{8,11}$/.test(formWa.value)) {
-    return 'Nomor WA harus angka diawali 08/628 (10-13 digit)';
+  if (!/^08\d{8,12}$/.test(formWa.value) && !/^628\d{8,12}$/.test(formWa.value)) {
+    return 'Nomor WA harus angka diawali 08/628 (10-14 digit)';
   }
   return '';
 });
@@ -550,9 +557,9 @@ function handleItemReported(postId: string) {
                 <label class="block font-semibold text-ink mb-1">No WA Kontak *</label>
                 <input
                   v-model="formWa"
-                  @input="e => formWa = (e.target as HTMLInputElement).value.replace(/\D/g, '')"
+                  @input="handleWaInput"
                   type="tel"
-                  maxlength="14"
+                  maxlength="20"
                   inputmode="numeric"
                   required
                   placeholder="081234567890"

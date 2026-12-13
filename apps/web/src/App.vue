@@ -8,15 +8,6 @@
 // =====================================================================
 import AppFooter from '@/components/layout/AppFooter.vue';
 import AppNavbar from '@/components/layout/AppNavbar.vue';
-import { useAuthStore } from '@/stores/auth';
-import { onMounted } from 'vue';
-
-const authStore = useAuthStore();
-
-// Memulihkan sesi pengguna dari localStorage saat aplikasi pertama kali dibuka
-onMounted(() => {
-  authStore.initFromStorage();
-});
 </script>
 
 <template>

@@ -167,7 +167,7 @@ interface BoostCheckoutState {
   token: string;
   grossAmount: number;
   durationDays: number;
-  status: 'pending' | 'settlement';
+  status: 'pending' | 'settlement' | 'expire' | 'cancel';
   postId: string;
 }
 
@@ -175,6 +175,14 @@ const activeBoostCheckout = ref<BoostCheckoutState | null>(null);
 const pendingCreatedProduct = ref<MarketplaceItem | null>(null);
 const isOpeningBoostQris = ref(false);
 let boostPollInterval: ReturnType<typeof setInterval> | null = null;
+let boostAutoCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearBoostAutoCloseTimer() {
+  if (boostAutoCloseTimer) {
+    clearTimeout(boostAutoCloseTimer);
+    boostAutoCloseTimer = null;
+  }
+}
 
 function stopBoostPolling() {
   if (boostPollInterval) {
@@ -188,7 +196,8 @@ function startBoostPolling(orderId: string, postId: string) {
   boostPollInterval = setInterval(async () => {
     try {
       const res = await apiFetch(`/api/transactions/${orderId}/status`);
-      if (res.success && res.data?.transaction?.status_pembayaran === 'settlement') {
+      const txnStatus = res.data?.transaction?.status_pembayaran;
+      if (res.success && txnStatus === 'settlement') {
         if (activeBoostCheckout.value) {
           activeBoostCheckout.value.status = 'settlement';
         }
@@ -218,9 +227,20 @@ function startBoostPolling(orderId: string, postId: string) {
           }
         }
         stopBoostPolling();
-        setTimeout(() => {
+        clearBoostAutoCloseTimer();
+        boostAutoCloseTimer = setTimeout(() => {
           closeCreateModal(false);
         }, 1500);
+      } else if (res.success && (txnStatus === 'expire' || txnStatus === 'cancel')) {
+        if (activeBoostCheckout.value) {
+          activeBoostCheckout.value.status = txnStatus;
+        }
+        stopBoostPolling();
+        alert(
+          txnStatus === 'expire'
+            ? 'Sesi QRIS Boost kedaluwarsa. Anda masih bisa menayangkannya sebagai listing biasa atau membatalkannya.'
+            : 'Pembayaran QRIS Boost dibatalkan.'
+        );
       }
     } catch {
       // Abaikan error polling berkala
@@ -267,7 +287,8 @@ async function triggerBoostSnapPay(tokenToUse?: string) {
             }
           }
           stopBoostPolling();
-          setTimeout(() => {
+          clearBoostAutoCloseTimer();
+          boostAutoCloseTimer = setTimeout(() => {
             closeCreateModal(false);
           }, 1500);
         },
@@ -294,9 +315,20 @@ async function handleKeepAsNormalListing() {
   const wasId = activeBoostCheckout.value?.postId;
   if (wasId) {
     try {
-      await apiFetch(`/api/posts/${wasId}/publish-regular`, { method: 'POST' });
-    } catch (e) {
-      console.warn('Gagal mengubah listing ke reguler:', e);
+      const res = await apiFetch(`/api/posts/${wasId}/publish-regular`, { method: 'POST' });
+      if (!res?.success) {
+        alert(res?.error || 'Gagal mengubah listing menjadi iklan biasa.');
+        return;
+      }
+      if (res.data?.status === 'flagged') {
+        pendingCreatedProduct.value = null;
+        closeCreateModal(false);
+        alert('Kiriman Anda disimpan dan masuk antrean moderasi Admin sebelum tayang.');
+        return;
+      }
+    } catch (e: any) {
+      alert(e?.message || 'Gagal mengubah listing menjadi iklan biasa.');
+      return;
     }
   }
   if (pendingCreatedProduct.value) {
@@ -329,6 +361,7 @@ async function handleCancelAndDeleteListing() {
 
 function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
   stopBoostPolling();
+  clearBoostAutoCloseTimer();
   const willDelete = typeof shouldDeleteUnpaid === 'boolean' ? shouldDeleteUnpaid : true;
   if (willDelete && activeBoostCheckout.value && activeBoostCheckout.value.status !== 'settlement' && activeBoostCheckout.value.postId) {
     const unpayId = activeBoostCheckout.value.postId;
@@ -349,10 +382,17 @@ function closeCreateModal(shouldDeleteUnpaid: boolean | unknown = true) {
 }
 
 // Form Validations
+function handleWaInput(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const cleaned = input.value.replace(/\D/g, '').slice(0, 14);
+  formWa.value = cleaned;
+  input.value = cleaned;
+}
+
 const formWaError = computed(() => {
   if (!formWa.value) return 'Nomor WhatsApp wajib diisi';
-  if (!/^08\d{8,11}$/.test(formWa.value) && !/^628\d{8,11}$/.test(formWa.value)) {
-    return 'Nomor WA harus angka diawali 08/628 (10-13 digit)';
+  if (!/^08\d{8,12}$/.test(formWa.value) && !/^628\d{8,12}$/.test(formWa.value)) {
+    return 'Nomor WA harus angka diawali 08/628 (10-14 digit)';
   }
   return '';
 });
@@ -436,6 +476,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopBoostPolling();
+  clearBoostAutoCloseTimer();
   if (expiryTimer) {
     clearInterval(expiryTimer);
     expiryTimer = null;
@@ -599,8 +640,14 @@ async function handleCreateProduct() {
           await triggerBoostSnapPay(checkoutRes.data.token);
           return;
         }
+        await apiFetch(`/api/posts/${res.data.id}`, { method: 'DELETE' }).catch(() => {});
+        pendingCreatedProduct.value = null;
+        alert(checkoutRes?.error || 'Gagal menyiapkan pembayaran QRIS Boost. Draf dibatalkan, silakan coba lagi.');
       } catch (checkoutErr: any) {
         console.warn('[Marketplace] Boost checkout notice:', checkoutErr);
+        await apiFetch(`/api/posts/${res.data.id}`, { method: 'DELETE' }).catch(() => {});
+        pendingCreatedProduct.value = null;
+        alert(checkoutErr?.message || 'Gagal menyiapkan pembayaran QRIS Boost. Draf dibatalkan, silakan coba lagi.');
       }
     }
   } catch (err: any) {
@@ -984,9 +1031,9 @@ function formatRupiah(num: number) {
               <label class="block font-semibold text-ink mb-1">No WhatsApp Penjual *</label>
               <input
                 v-model="formWa"
-                @input="e => formWa = (e.target as HTMLInputElement).value.replace(/\D/g, '')"
+                @input="handleWaInput"
                 type="tel"
-                maxlength="14"
+                maxlength="20"
                 inputmode="numeric"
                 placeholder="081234567890"
                 class="w-full p-2.5 bg-surface border rounded-sm focus:outline-none font-mono transition-colors"

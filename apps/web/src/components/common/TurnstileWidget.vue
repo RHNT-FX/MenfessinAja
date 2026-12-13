@@ -24,6 +24,7 @@ const props = withDefaults(
 
 const envSiteKey = (import.meta.env.VITE_CLOUDFLARE_TURNSTILE_SITE_KEY as string) || '';
 const effectiveSiteKey = computed(() => props.siteKey || envSiteKey || '0x4AAAAAAGjuIe_0G4eSLjdp');
+const isDevMode = import.meta.env.DEV;
 
 const emit = defineEmits<{
   (e: 'update:modelValue', token: string): void;
@@ -34,15 +35,17 @@ const emit = defineEmits<{
 const containerRef = ref<HTMLElement | null>(null);
 const widgetId = ref<string | null>(null);
 const isNativeTurnstileActive = ref(false);
+const nativeLoadError = ref(false);
 
 // State mode lokal / offline simulation
 const isVerifying = ref(false);
 const isVerified = ref(Boolean(props.modelValue));
-let skipNextEmptyWatchReset = false;
+let lastEmittedValue = props.modelValue || '';
 
 function resetNativeWidget(): boolean {
   if (isNativeTurnstileActive.value && widgetId.value && (window as any).turnstile) {
     try {
+      nativeLoadError.value = false;
       isVerified.value = false;
       isVerifying.value = true;
       (window as any).turnstile.reset(widgetId.value);
@@ -55,18 +58,30 @@ function resetNativeWidget(): boolean {
   return false;
 }
 
+function retryNativeTurnstile() {
+  nativeLoadError.value = false;
+  if (widgetId.value && (window as any).turnstile) {
+    try {
+      (window as any).turnstile.remove(widgetId.value);
+    } catch {
+      // ignore
+    }
+    widgetId.value = null;
+  }
+  if (!renderNativeTurnstile() && !isDevMode) {
+    nativeLoadError.value = true;
+  }
+}
+
 watch(
   () => props.modelValue,
   (newVal, oldVal) => {
     isVerified.value = Boolean(newVal);
-    if (!newVal && oldVal) {
-      if (skipNextEmptyWatchReset) {
-        skipNextEmptyWatchReset = false;
-        return;
-      }
+    if (!newVal && oldVal && lastEmittedValue !== '') {
       isVerifying.value = false;
       resetNativeWidget();
     }
+    lastEmittedValue = newVal || '';
   }
 );
 
@@ -87,8 +102,12 @@ onMounted(() => {
           clearInterval(checkInterval);
           checkInterval = null;
         }
-        if (!widgetId.value && props.autoVerify && !isVerified.value) {
-          triggerOfflineVerification();
+        if (!widgetId.value) {
+          if (isDevMode && props.autoVerify && !isVerified.value) {
+            triggerOfflineVerification();
+          } else if (!isDevMode) {
+            nativeLoadError.value = true;
+          }
         }
       }
     }, 150);
@@ -118,19 +137,27 @@ function renderNativeTurnstile(): boolean {
       widgetId.value = (window as any).turnstile.render(containerRef.value, {
         sitekey: effectiveSiteKey.value,
         callback: (token: string) => {
+          nativeLoadError.value = false;
           isVerified.value = true;
           isVerifying.value = false;
+          lastEmittedValue = token;
           emit('update:modelValue', token);
           emit('success', token);
         },
         'error-callback': () => {
-          isNativeTurnstileActive.value = false;
           isVerifying.value = false;
+          isVerified.value = false;
+          if (isDevMode) {
+            isNativeTurnstileActive.value = false;
+          } else {
+            isNativeTurnstileActive.value = false;
+            nativeLoadError.value = true;
+          }
         },
         'expired-callback': () => {
           isVerified.value = false;
           isVerifying.value = false;
-          skipNextEmptyWatchReset = true;
+          lastEmittedValue = '';
           emit('update:modelValue', '');
           emit('reset');
           resetNativeWidget();
@@ -140,6 +167,9 @@ function renderNativeTurnstile(): boolean {
     } catch {
       isNativeTurnstileActive.value = false;
       isVerifying.value = false;
+      if (!isDevMode) {
+        nativeLoadError.value = true;
+      }
       return false;
     }
   }
@@ -147,6 +177,10 @@ function renderNativeTurnstile(): boolean {
 }
 
 function handleBoxClick() {
+  if (!isDevMode) {
+    retryNativeTurnstile();
+    return;
+  }
   if (isVerifying.value || isVerified.value) return;
   triggerOfflineVerification();
 }
@@ -157,6 +191,7 @@ function triggerOfflineVerification() {
     isVerifying.value = false;
     isVerified.value = true;
     const token = 'cf-turnstile-verified-token-' + Date.now();
+    lastEmittedValue = token;
     emit('update:modelValue', token);
     emit('success', token);
   }, 450); // delay realistis ~450ms
@@ -166,7 +201,7 @@ function handleReset(e: Event) {
   e.stopPropagation();
   isVerified.value = false;
   isVerifying.value = false;
-  skipNextEmptyWatchReset = true;
+  lastEmittedValue = '';
   emit('update:modelValue', '');
   emit('reset');
   resetNativeWidget();
@@ -187,9 +222,26 @@ function handleReset(e: Event) {
       <span>Muat ulang verifikasi Cloudflare</span>
     </button>
 
-    <!-- Interactive Offline / Standalone Cloudflare Widget -->
+    <!-- Status Error Production jika script/widget Turnstile gagal dimuat -->
     <div
-      v-show="!isNativeTurnstileActive"
+      v-if="nativeLoadError && !isDevMode"
+      @click="retryNativeTurnstile"
+      class="bg-amber-50 border border-amber-300 rounded-sm p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-amber-100/70 transition-colors shadow-xs"
+      title="Klik untuk memuat ulang Cloudflare Turnstile"
+    >
+      <div class="flex items-center gap-2.5 text-xs text-amber-900">
+        <RefreshCw class="w-4 h-4 shrink-0 text-amber-700" />
+        <div>
+          <div class="font-semibold">Verifikasi Cloudflare gagal dimuat.</div>
+          <div class="text-[10px] text-amber-800">Klik di sini untuk memuat ulang widget keamanan.</div>
+        </div>
+      </div>
+      <span class="text-[10px] font-bold text-amber-900 uppercase shrink-0">Muat Ulang</span>
+    </div>
+
+    <!-- Interactive Offline / Standalone Cloudflare Widget (khusus mode pengembangan lokal) -->
+    <div
+      v-show="!isNativeTurnstileActive && isDevMode"
       @click="handleBoxClick"
       class="bg-surface border border-border rounded-sm p-3 flex items-center justify-between gap-3 transition-all cursor-pointer hover:border-ink/40 shadow-xs"
       :class="{

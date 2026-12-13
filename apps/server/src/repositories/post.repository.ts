@@ -100,6 +100,7 @@ mockPosts.set(initialPinnedPost.id, initialPinnedPost);
 export interface FindPostsOptions {
   kategori?: PostCategory | 'all';
   status?: PostStatus | 'all';
+  statuses?: PostStatus[];
   page?: number;
   limit?: number;
   search?: string;
@@ -250,6 +251,7 @@ export class PostRepository {
     const {
       kategori,
       status,
+      statuses,
       page = 1,
       limit = 20,
       search = '',
@@ -268,7 +270,9 @@ export class PostRepository {
       if (kategori && kategori !== 'all') {
         query = query.eq('kategori', kategori);
       }
-      if (status && status !== 'all') {
+      if (statuses && statuses.length > 0) {
+        query = query.in('status', statuses);
+      } else if (status && status !== 'all') {
         query = query.eq('status', status);
       } else if (!status) {
         query = query.eq('status', 'approved');
@@ -352,7 +356,9 @@ export class PostRepository {
     }
 
     // Filter status
-    if (status && status !== 'all') {
+    if (statuses && statuses.length > 0) {
+      allPosts = allPosts.filter((p) => statuses.includes(p.status));
+    } else if (status && status !== 'all') {
       allPosts = allPosts.filter((p) => p.status === status);
     } else if (!status) {
       allPosts = allPosts.filter((p) => p.status === 'approved');

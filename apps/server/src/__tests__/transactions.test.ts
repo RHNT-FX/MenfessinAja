@@ -472,6 +472,13 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
       expect(json.success).toBe(true);
       expect(Array.isArray(json.data.items)).toBe(true);
       expect(json.data.items.length).toBeGreaterThan(0);
+      expect(json.data.summary).toBeDefined();
+      expect(typeof json.data.summary.totalRevenue).toBe('number');
+      expect(typeof json.data.summary.settledCount).toBe('number');
+      expect(typeof json.data.summary.pendingCount).toBe('number');
+      expect(typeof json.data.summary.failedCount).toBe('number');
+      expect(json.data.summary.settledCount).toBeGreaterThan(0);
+      expect(json.data.summary.totalRevenue).toBeGreaterThan(0);
 
       const sample = json.data.items[0];
       expect(sample.midtrans_order_id).toBeDefined();

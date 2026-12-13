@@ -304,14 +304,14 @@ watch(
   }
 );
 
-// Bersihkan input dan gulir otomatis ke komentar baru setelah sukses terkirim
+// Bersihkan input dan gulir otomatis hanya setelah submit komentar baru sukses terkirim
 watch(
-  () => props.comments.length,
-  async (newLen, oldLen) => {
-    if (!props.open || newLen <= (oldLen || 0)) return;
-    const newest = props.comments[newLen - 1];
+  () => props.isSubmitting,
+  async (submitting, prevSubmitting) => {
+    if (!props.open || !prevSubmitting || submitting || props.submitError) return;
     draftText.value = '';
     replyingTo.value = null;
+    const newest = props.comments[props.comments.length - 1];
     if (newest) {
       const rootId = resolveRootId(newest.id);
       if (collapsedThreads.value.has(rootId)) {
@@ -493,6 +493,7 @@ watch(
 
                 <div class="flex flex-wrap items-center gap-4 pt-1.5 text-[11px]">
                   <button
+                    v-if="isAuthenticated && !isSuspended"
                     type="button"
                     @click="startReply(thread.root)"
                     class="inline-flex items-center gap-1 font-semibold text-primary hover:underline cursor-pointer"
@@ -578,7 +579,7 @@ watch(
 
                   <YouTubePreviewCard :text="reply.comment.isi_komentar" compact class="pt-1" />
 
-                  <div class="pt-1 text-[11px]">
+                  <div v-if="isAuthenticated && !isSuspended" class="pt-1 text-[11px]">
                     <button
                       type="button"
                       @click="startReply(reply.comment)"

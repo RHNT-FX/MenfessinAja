@@ -7,6 +7,7 @@
 //   tombol 'Tandai sudah terjual' khusus pemilik, dan tombol laporkan listing.
 // =====================================================================
 import { ArrowRight, Clock, Flag, ImageOff, Sparkles, X } from 'lucide-vue-next';
+import { computed } from 'vue';
 
 export interface MarketplaceDetailProduct {
   id: string;
@@ -22,7 +23,7 @@ export interface MarketplaceDetailProduct {
   sellerWa: string;
 }
 
-defineProps<{
+const props = defineProps<{
   product: MarketplaceDetailProduct;
   formattedPrice: string;
   isBoosted: boolean;
@@ -38,6 +39,22 @@ const emit = defineEmits<{
   (e: 'image-error'): void;
   (e: 'close'): void;
 }>();
+
+function formatWaInternational(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) {
+    return `62${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+const whatsappHref = computed(() => {
+  const waInt = formatWaInternational(props.product.sellerWa);
+  if (!waInt) return '#';
+  const text = `Halo, saya tertarik dengan barang '${props.product.title}' di Menfessin Aja.`;
+  return `https://wa.me/${waInt}?text=${encodeURIComponent(text)}`;
+});
 </script>
 
 <template>
@@ -125,7 +142,7 @@ const emit = defineEmits<{
 
     <!-- Tombol Chat Langsung via WhatsApp -->
     <a
-      :href="`https://wa.me/${product.sellerWa}?text=Halo,%20saya%20tertarik%20dengan%20barang%20'${encodeURIComponent(product.title)}'%20di%20Menfessin%20Aja.`"
+      :href="whatsappHref"
       target="_blank"
       rel="noopener noreferrer"
       class="w-full bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold py-3 px-4 rounded-sm flex items-center justify-center gap-2 shadow-xs transition-all mb-3"
