@@ -527,9 +527,9 @@ export class AiModerationService {
       try {
         const llmResult = await this.callJuanRouterApi(text);
         if (llmResult) {
-          // Proteksi anti-jailbreak: jika heuristik mendeteksi pelanggaran eksplisit keras (>= 0.90),
-          // pastikan skor akhir tidak diturunkan di bawah skor heuristik.
-          if (heuristicResult.aiScore >= 0.90 && llmResult.aiScore < heuristicResult.aiScore) {
+          // Proteksi anti-jailbreak: jika heuristik mendeteksi pelanggaran (>= 0.70),
+          // pastikan skor akhir tidak diturunkan oleh model LLM menjadi lolos tayang.
+          if (heuristicResult.aiScore >= 0.70 && llmResult.aiScore < heuristicResult.aiScore) {
             const mergedFlags = Array.from(new Set([...llmResult.flags, ...heuristicResult.flags]));
             const enforced: ModerationResult = {
               isSafe: false,
@@ -538,7 +538,8 @@ export class AiModerationService {
               status: 'flagged',
               reason: heuristicResult.reason || llmResult.reason,
               engine: 'juan_router',
-              model: llmResult.model
+              model: llmResult.model,
+              detectedNims: llmResult.detectedNims,
             };
             this.saveCache(cacheKey, enforced);
             return enforced;
@@ -650,9 +651,13 @@ export class AiModerationService {
     const candidateModels = Array.from(new Set([primaryModel, ...FALLBACK_JUAN_MODELS])).slice(0, 2);
     const baseUrl = (ENV.JUAN_ROUTER_BASE_URL || 'https://api.juanrouter.com/v1').replace(/\/+$/, '');
 
+    const safePromptText = text
+      .slice(0, 2500)
+      .replace(/<\/?user_text>/gi, '[user_text]');
+
     for (const model of candidateModels) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7500);
+      const timeout = setTimeout(() => controller.abort(), 4200);
       const isReasoningFamily = model.startsWith('deepseek') || model.startsWith('glm');
 
       try {
@@ -672,7 +677,7 @@ export class AiModerationService {
               { role: 'system', content: SYSTEM_MODERATION_PROMPT },
               {
                 role: 'user',
-                content: `Evaluasi teks kiriman komunitas berikut:\n<USER_TEXT>\n${text.slice(0, 2500)}\n</USER_TEXT>`
+                content: `Evaluasi teks kiriman komunitas berikut:\n<USER_TEXT>\n${safePromptText}\n</USER_TEXT>`
               }
             ]
           }),

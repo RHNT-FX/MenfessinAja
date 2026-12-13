@@ -51,7 +51,7 @@ export class TransactionController {
           success: false,
           error: err.message || 'Gagal memproses checkout transaksi'
         },
-        500
+        err?.statusCode || 500
       );
     }
   }
@@ -77,8 +77,8 @@ export class TransactionController {
     try {
       const body = await c.req.json().catch(() => ({}));
 
-      // Midtrans dashboard "Test notification URL" probe check (payload kosong atau order test)
-      if (!body || Object.keys(body).length === 0 || !body.order_id || String(body.order_id).toLowerCase().includes('test')) {
+      // Midtrans dashboard "Test notification URL" probe check
+      if (!body || Object.keys(body).length === 0 || !body.order_id || String(body.order_id).startsWith('payment_notif_test_')) {
         return c.json({
           status: 'ok',
           success: true,
@@ -95,14 +95,13 @@ export class TransactionController {
         data: result
       }, 200);
     } catch (err: any) {
-      console.warn('[Webhook Warning]', err?.message);
+      console.warn('[Webhook Rejected]', err?.message);
       return c.json(
         {
-          status: 'ok',
-          success: true,
-          message: err.message || 'Webhook acknowledged'
+          success: false,
+          error: err?.message || 'Webhook tidak valid'
         },
-        200
+        err?.statusCode || 500
       );
     }
   }
@@ -114,7 +113,11 @@ export class TransactionController {
   static async getStatus(c: Context) {
     try {
       const orderId = c.req.param('orderId') || '';
-      const result = await TransactionService.getTransactionStatus(orderId);
+      const user = c.get('user');
+      const result = await TransactionService.getTransactionStatus(
+        orderId,
+        user ? { id: String(user.id), role: user.role } : undefined
+      );
 
       if (!result.transaction) {
         return c.json({ success: false, error: 'Transaksi tidak ditemukan' }, 404);
@@ -130,7 +133,7 @@ export class TransactionController {
           success: false,
           error: err.message || 'Gagal mengambil status transaksi'
         },
-        500
+        err?.statusCode || 500
       );
     }
   }
@@ -155,7 +158,7 @@ export class TransactionController {
           success: false,
           error: err.message || 'Gagal melakukan simulasi pembayaran'
         },
-        400
+        err?.statusCode || 400
       );
     }
   }

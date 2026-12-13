@@ -44,7 +44,8 @@ import { useRouter } from 'vue-router';
 
 interface MarketplaceItem {
   id: string;
-  user_id: string;
+  user_id?: string;
+  is_owner?: boolean;
   title: string;
   shortTitle: string;
   price: number;
@@ -454,6 +455,7 @@ async function loadMarketplace() {
         return {
           id: item.id,
           user_id: item.user_id || '',
+          is_owner: Boolean(item.is_owner ?? (item.user_id && item.user_id === authStore.user?.id)),
           title: item.extra_meta?.judul || 'Barang Kampus',
           shortTitle: item.extra_meta?.judul || 'Barang Kampus',
           price: item.extra_meta?.harga || 0,
@@ -542,6 +544,7 @@ async function handleCreateProduct() {
       const newItem: MarketplaceItem = {
         id: res.data.id,
         user_id: res.data.user_id || authStore.user?.id || '',
+        is_owner: true,
         title: res.data.extra_meta?.judul || formTitle.value,
         shortTitle: res.data.extra_meta?.judul || formTitle.value,
         price: res.data.extra_meta?.harga || Number(formPrice.value),
@@ -603,6 +606,7 @@ async function handleCreateProduct() {
   } catch (err: any) {
     alert(err.message || 'Gagal memasang barang');
   } finally {
+    turnstileToken.value = '';
     isSubmitting.value = false;
   }
 }
@@ -611,9 +615,8 @@ function isOwnProduct(prod: MarketplaceItem | null | undefined): boolean {
   return Boolean(
     prod &&
       authStore.isAuthenticated &&
-      authStore.user?.id &&
-      prod.user_id &&
-      prod.user_id === authStore.user.id
+      (prod.is_owner === true ||
+        (authStore.user?.id && prod.user_id && prod.user_id === authStore.user.id))
   );
 }
 

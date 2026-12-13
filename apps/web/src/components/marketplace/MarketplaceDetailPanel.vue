@@ -10,7 +10,8 @@ import { ArrowRight, Clock, Flag, ImageOff, Sparkles, X } from 'lucide-vue-next'
 
 export interface MarketplaceDetailProduct {
   id: string;
-  user_id: string;
+  user_id?: string;
+  is_owner?: boolean;
   title: string;
   price: number;
   condition: string;

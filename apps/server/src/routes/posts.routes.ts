@@ -14,8 +14,8 @@ postsRouter.get('/', optionalAuth, PostController.getPosts);
 // Riwayat kiriman milik pengguna yang sedang login (semua kategori & status)
 postsRouter.get('/me', requireAuth, PostController.getMyPosts);
 
-// Evaluasi teks instan untuk pratinjau AI & Sanitasi Privasi (bisa dipanggil saat ngetik)
-postsRouter.post('/preview-moderation', PostController.previewModeration);
+// Evaluasi teks instan untuk pratinjau AI & Sanitasi Privasi (wajib login)
+postsRouter.post('/preview-moderation', requireAuth, PostController.previewModeration);
 
 // Kirim menfess (wajib login)
 postsRouter.post('/menfess', requireAuth, PostController.createMenfess);
@@ -41,6 +41,6 @@ postsRouter.post('/:id/vote', requireAuth, PostController.votePost);
 // Laporkan postingan melanggar aturan (wajib login)
 postsRouter.post('/:id/report', requireAuth, PostController.reportPost);
 
-// Komentar
-postsRouter.get('/:id/comments', PostController.getComments);
+// Komentar (optional auth untuk menandai is_self pada komentar pengguna sendiri)
+postsRouter.get('/:id/comments', optionalAuth, PostController.getComments);
 postsRouter.post('/:id/comments', requireAuth, PostController.createComment);

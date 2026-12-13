@@ -9,7 +9,10 @@
 // =====================================================================
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import ImageCropperModal from '@/components/common/ImageCropperModal.vue';
-import MenfessCommentsModal, { type CommentModalPost } from '@/components/menfess/MenfessCommentsModal.vue';
+import MenfessCommentsModal, {
+  type CommentModalPost,
+  type ModalCommentItem
+} from '@/components/menfess/MenfessCommentsModal.vue';
 import MenfessComposerBar from '@/components/menfess/MenfessComposerBar.vue';
 import ReportPostModal from '@/components/common/ReportPostModal.vue';
 import SuspendedNoticeBanner from '@/components/common/SuspendedNoticeBanner.vue';
@@ -24,8 +27,7 @@ import {
   computeBoostExpiresAt,
   formatRemainingBoostTime,
   isPostBoostActive,
-  SUPERCHAT_PRICE,
-  type Comment
+  SUPERCHAT_PRICE
 } from '@menfessin-aja/shared';
 import {
   AlertTriangle,
@@ -47,7 +49,8 @@ import { useRoute, useRouter } from 'vue-router';
 
 interface FeedPost {
   id: string;
-  user_id: string;
+  user_id?: string;
+  is_owner?: boolean;
   kategori: string;
   teks_konten: string;
   media_url?: string | null;
@@ -439,7 +442,7 @@ function removeImage() {
 // Comments modal / drawer state
 const isCommentsOpen = ref(false);
 const activeCommentPost = ref<FeedPost | null>(null);
-const postComments = ref<Comment[]>([]);
+const postComments = ref<ModalCommentItem[]>([]);
 const isLoadingComments = ref(false);
 const commentSubmitError = ref('');
 const isSubmittingComment = ref(false);
@@ -671,7 +674,8 @@ async function handleSubmitPost() {
         teks_konten: submittedText,
         media_url: imagePreview.value || undefined,
         category_pill: kategori.value,
-        is_superchat: superchatChoice
+        is_superchat: superchatChoice,
+        turnstile_token: turnstileToken.value
       })
     });
 
@@ -781,6 +785,7 @@ async function handleSubmitPost() {
       message: err.message || 'Gagal mengirim menfess'
     };
   } finally {
+    turnstileToken.value = '';
     isSubmitting.value = false;
   }
 }
@@ -830,7 +835,10 @@ async function submitComment(payload: { isi_komentar: string; parent_id: string 
       postComments.value.push({
         id: commentItem.id || 'c-' + Date.now(),
         post_id: activeCommentPost.value.id,
-        user_id: commentItem.user_id || authStore.user?.id || '00000000-0000-0000-0000-000000000002',
+        user_id: commentItem.user_id,
+        author_key: commentItem.author_key,
+        is_op: commentItem.is_op,
+        is_self: commentItem.is_self ?? true,
         parent_id: commentItem.parent_id ?? payload.parent_id ?? null,
         isi_komentar: commentItem.isi_komentar || commentItem.konten || cleanText,
         created_at: commentItem.created_at || new Date().toISOString()

@@ -649,4 +649,128 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(voteRes.status).toBe(400);
     });
   });
+
+  describe('Security & Anonymity Hardening (Batch 1)', () => {
+    it('menyembunyikan user_id, email penulis, dan metadata pelapor pada endpoint publik GET /api/posts & komentar', async () => {
+      const feedRes = await app.request('/api/posts?kategori=menfess', {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(feedRes.status).toBe(200);
+      const feedJson = await feedRes.json();
+      expect(feedJson.data.items.length).toBeGreaterThan(0);
+
+      for (const item of feedJson.data.items) {
+        expect(item.user_id).toBeUndefined();
+        expect(item.author_email).toBeUndefined();
+        expect(item.users).toBeUndefined();
+        expect(item.extra_meta?.user_reports).toBeUndefined();
+        expect(item.extra_meta?.reported_by_ids).toBeUndefined();
+        expect(typeof item.is_owner).toBe('boolean');
+      }
+
+      const commentsRes = await app.request('/api/posts/10000000-0000-0000-0000-000000000001/comments', {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(commentsRes.status).toBe(200);
+      const commentsJson = await commentsRes.json();
+      if (commentsJson.data.length > 0) {
+        const cm = commentsJson.data[0];
+        expect(cm.user_id).toBeUndefined();
+        expect(typeof cm.author_key).toBe('string');
+        expect(typeof cm.is_op).toBe('boolean');
+        expect(typeof cm.is_self).toBe('boolean');
+      }
+    });
+
+    it('mewajibkan login pada POST /api/posts/preview-moderation (401)', async () => {
+      const res = await app.request('/api/posts/preview-moderation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ teks_konten: 'Tes evaluasi AI tanpa login' }),
+      });
+      expect(res.status).toBe(401);
+    });
+
+    it('mencegah bypass moderasi lewat publish-regular, deletePost, dan resolve pada kiriman flagged', async () => {
+      const flagRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Dasar bajingan bangsat lu!',
+          category_pill: 'Curhat',
+        }),
+      });
+      expect(flagRes.status).toBe(202);
+      const flaggedPostId = (await flagRes.json()).data.id;
+
+      // Tidak bisa di-approve sendiri lewat publish-regular (400)
+      const publishRes = await app.request(`/api/posts/${flaggedPostId}/publish-regular`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(publishRes.status).toBe(400);
+
+      // Penulis tidak bisa menghapus jejak kiriman yang sedang flagged (403)
+      const delRes = await app.request(`/api/posts/${flaggedPostId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(delRes.status).toBe(403);
+
+      // Marketplace yang flagged tidak bisa di-resolve (400)
+      const flagMkt = await app.request('/api/posts/marketplace', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          judul: 'Laptop bajingan murahan',
+          deskripsi: 'Deskripsi mengandung makian bangsat',
+          harga: 1000000,
+          whatsapp: '081234567890',
+        }),
+      });
+      expect(flagMkt.status).toBe(202);
+      const flaggedMktId = (await flagMkt.json()).data.id;
+
+      const resolveRes = await app.request(`/api/posts/${flaggedMktId}/resolve`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(resolveRes.status).toBe(400);
+    });
+
+    it('menolak media SVG data URL dan javascript: URL untuk mencegah Stored XSS (400)', async () => {
+      const svgPayload = `data:image/svg+xml;base64,${Buffer.from('<svg onload="alert(1)"/>').toString('base64')}`;
+      const svgRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Postingan uji lampiran SVG berbahaya',
+          media_url: svgPayload,
+        }),
+      });
+      expect(svgRes.status).toBe(400);
+
+      const jsUrlRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Postingan uji URL javascript berbahaya',
+          media_url: 'javascript:alert(document.cookie)',
+        }),
+      });
+      expect(jsUrlRes.status).toBe(400);
+    });
+  });
 });

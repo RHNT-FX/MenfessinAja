@@ -30,6 +30,10 @@ export function verifyMidtransSignature(
   serverKey: string,
   signatureKey: string
 ): boolean {
+  if (!orderId || !statusCode || !grossAmount || !serverKey || !signatureKey) {
+    return false;
+  }
+
   // Format desimal amount Midtrans: jika berakhiran .00 atau integer
   const cleanAmount = grossAmount.includes('.') ? grossAmount : `${grossAmount}.00`;
   const rawClean = grossAmount.replace(/\.00$/, '');
@@ -37,14 +41,25 @@ export function verifyMidtransSignature(
   const hashStandard = crypto
     .createHash('sha512')
     .update(`${orderId}${statusCode}${cleanAmount}${serverKey}`)
-    .digest('hex');
+    .digest('hex')
+    .toLowerCase();
 
   const hashRaw = crypto
     .createHash('sha512')
     .update(`${orderId}${statusCode}${rawClean}${serverKey}`)
-    .digest('hex');
+    .digest('hex')
+    .toLowerCase();
 
-  return hashStandard === signatureKey || hashRaw === signatureKey;
+  const providedBuf = Buffer.from(signatureKey.trim().toLowerCase(), 'utf8');
+  const stdBuf = Buffer.from(hashStandard, 'utf8');
+  const rawBuf = Buffer.from(hashRaw, 'utf8');
+
+  const matchStd =
+    providedBuf.length === stdBuf.length && crypto.timingSafeEqual(providedBuf, stdBuf);
+  const matchRaw =
+    providedBuf.length === rawBuf.length && crypto.timingSafeEqual(providedBuf, rawBuf);
+
+  return matchStd || matchRaw;
 }
 
 /**

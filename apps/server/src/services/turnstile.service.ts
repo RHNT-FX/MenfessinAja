@@ -5,10 +5,14 @@ export class TurnstileService {
    * Verifikasi token Cloudflare Turnstile (Sesuai SDD 4.2 Sequence Mengautentikasi Akun)
    */
   static async verify(token: string, remoteIp?: string): Promise<boolean> {
+    if (ENV.NODE_ENV !== 'test' && (!token || !token.trim())) {
+      return false;
+    }
+
     // Bypass khusus lingkungan unit test (Vitest) atau test key resmi Cloudflare (1x...)
     if (
       ENV.NODE_ENV === 'test' ||
-      ENV.CLOUDFLARE_TURNSTILE_SECRET_KEY.startsWith('1x') ||
+      (ENV.CLOUDFLARE_TURNSTILE_SECRET_KEY.startsWith('1x') && token.trim().length > 0) ||
       (ENV.NODE_ENV !== 'production' &&
         (token === 'demo-turnstile-token' ||
           token === 'cf-dummy-token' ||

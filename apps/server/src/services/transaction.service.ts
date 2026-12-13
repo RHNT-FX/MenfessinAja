@@ -53,18 +53,66 @@ export interface WebhookResult {
 }
 
 export class TransactionService {
+  private static createHttpError(message: string, statusCode: number): Error {
+    const err = new Error(message) as Error & { statusCode?: number };
+    err.statusCode = statusCode;
+    return err;
+  }
+
+  private static resolveAuthoritativeDurationFromTransaction(
+    txn: Transaction,
+    post: Post | null
+  ): number {
+    if (post?.kategori !== 'marketplace' && !String(txn.midtrans_order_id).includes('BOOST_LISTING')) {
+      return SUPERCHAT_DURATION_DAYS;
+    }
+
+    const paidAmount = Math.round(Number(txn.gross_amount || 0));
+    const orderMatch = /-D(\d{1,2})-/i.exec(txn.midtrans_order_id);
+    if (orderMatch) {
+      const candidateDays = clampBoostDays(Number(orderMatch[1]), 1);
+      if (calculateMarketplaceBoostPrice(candidateDays) === paidAmount) {
+        return candidateDays;
+      }
+    }
+
+    // Fallback aman berdasarkan tarif nominal yang benar-benar dibayar
+    let matchedDays = 1;
+    for (let d = 15; d >= 1; d--) {
+      if (calculateMarketplaceBoostPrice(d) <= paidAmount) {
+        matchedDays = d;
+        break;
+      }
+    }
+    return matchedDays;
+  }
+
   /**
    * Mengaktifkan status is_boosted beserta batas waktu aktif (24 jam untuk Superchat,
-   * atau 1-15 hari sesuai pilihan untuk Boost Marketplace).
+   * atau 1-15 hari sesuai transaksi yang benar-benar dibayar untuk Boost Marketplace).
    */
-  private static async activateBoostForPost(postId: string): Promise<{
+  private static async activateBoostForPost(
+    postId: string,
+    transaction?: Transaction
+  ): Promise<{
     durationDays: number;
     boostedAt: string;
     boostExpiresAt: string;
   }> {
     const post = await PostRepository.findById(postId);
-    const durationDays =
-      post?.kategori === 'marketplace'
+    if (!post) {
+      throw this.createHttpError('Postingan terkait transaksi tidak ditemukan', 404);
+    }
+    if (post.status === 'flagged' || post.status === 'rejected') {
+      throw this.createHttpError(
+        'Postingan yang ditahan atau ditolak moderasi tidak dapat diaktifkan boost-nya.',
+        400
+      );
+    }
+
+    const durationDays = transaction
+      ? this.resolveAuthoritativeDurationFromTransaction(transaction, post)
+      : post.kategori === 'marketplace'
         ? clampBoostDays(post.extra_meta?.boost_duration_days, 1)
         : SUPERCHAT_DURATION_DAYS;
 
@@ -74,9 +122,10 @@ export class TransactionService {
 
     await PostRepository.update(postId, {
       is_boosted: true,
-      status: 'approved',
+      status: post.status === 'pending_payment' ? 'approved' : post.status,
       extra_meta: {
         boost_duration_days: durationDays,
+        ...(transaction ? { boost_price: transaction.gross_amount } : {}),
         boosted_at: boostedAt,
         boost_expires_at: boostExpiresAt,
       },
@@ -91,60 +140,54 @@ export class TransactionService {
   static async createCheckout(input: CheckoutInput): Promise<CheckoutOutput> {
     const { userId, userEmail, postId, featureType } = input;
 
-    // 1. Validasi postingan terkait (dukung pre-payment sebelum submit atau post spesifik)
-    let targetPostId = postId;
-    let targetPost: Post | null = null;
-    if (postId && !postId.startsWith('temp')) {
-      const post = await PostRepository.findById(postId);
-      if (post) {
-        targetPost = post;
-        targetPostId = post.id;
-      }
-    }
-    if (!targetPostId || targetPostId.startsWith('temp')) {
-      targetPostId = '10000000-0000-0000-0000-000000000001';
+    // 1. Validasi keberadaan, kepemilikan, status, & kategori postingan terkait secara ketat
+    if (!postId || postId.startsWith('temp')) {
+      throw this.createHttpError('post_id yang valid wajib disertakan', 400);
     }
 
-    // 2. Tentukan durasi & nominal biaya secara otoritatif di backend
+    const targetPost = await PostRepository.findById(postId);
+    if (!targetPost) {
+      throw this.createHttpError('Postingan tidak ditemukan', 404);
+    }
+    if (targetPost.user_id !== userId) {
+      throw this.createHttpError(
+        'Anda hanya dapat melakukan pembayaran untuk postingan milik sendiri',
+        403
+      );
+    }
+    if (targetPost.status !== 'pending_payment' && targetPost.status !== 'approved') {
+      throw this.createHttpError('Postingan dengan status saat ini tidak dapat di-boost', 400);
+    }
+    if (featureType === 'superchat' && targetPost.kategori !== 'menfess') {
+      throw this.createHttpError('Superchat hanya berlaku untuk kiriman Menfess', 400);
+    }
+    if (featureType === 'boost_listing' && targetPost.kategori !== 'marketplace') {
+      throw this.createHttpError('Boost Listing hanya berlaku untuk kiriman Marketplace', 400);
+    }
+
+    // 2. Tentukan durasi & nominal biaya secara otoritatif di backend (abaikan grossAmount dari client)
     let durationDays = SUPERCHAT_DURATION_DAYS;
     let grossAmount = SUPERCHAT_PRICE;
     let itemName = 'Superchat Pinned Post Menfess (24 Jam)';
 
     if (featureType === 'superchat') {
       durationDays = SUPERCHAT_DURATION_DAYS;
-      grossAmount = input.grossAmount && input.grossAmount > 0 ? input.grossAmount : SUPERCHAT_PRICE;
+      grossAmount = SUPERCHAT_PRICE;
       itemName = 'Superchat Pinned Post Menfess (24 Jam)';
     } else {
-      if (input.durationDays !== undefined) {
-        durationDays = clampBoostDays(input.durationDays, 1);
-        grossAmount = calculateMarketplaceBoostPrice(durationDays);
-        if (targetPost) {
-          await PostRepository.update(targetPost.id, {
-            extra_meta: {
-              boost_duration_days: durationDays,
-              boost_price: grossAmount,
-            },
-          });
-        }
-      } else if (targetPost?.extra_meta?.boost_duration_days) {
-        durationDays = clampBoostDays(targetPost.extra_meta.boost_duration_days, 1);
-        grossAmount = calculateMarketplaceBoostPrice(durationDays);
-      } else {
-        durationDays = 1;
-        grossAmount =
-          input.grossAmount && input.grossAmount > 0
-            ? input.grossAmount
-            : MARKETPLACE_BOOST_MIN_PRICE;
-      }
-
+      durationDays = clampBoostDays(
+        input.durationDays ?? targetPost.extra_meta?.boost_duration_days,
+        1
+      );
+      grossAmount = calculateMarketplaceBoostPrice(durationDays);
       itemName =
         durationDays === 1
           ? 'Boost Listing Marketplace (1 Hari / 24 Jam)'
           : `Boost Listing Marketplace (${durationDays} Hari)`;
     }
 
-    // 3. Buat Order ID unik: ORDER-<TYPE>-<TIMESTAMP>-<RAND>
-    const orderId = `ORDER-${featureType.toUpperCase()}-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    // 3. Buat Order ID unik dengan menyematkan durasi otoritatif (-D<days>-)
+    const orderId = `ORDER-${featureType.toUpperCase()}-D${durationDays}-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
 
     // 4. Minta token Snap ke Midtrans (atau generator mock jika offline)
     const snapResult = await createSnapTransaction({
@@ -155,10 +198,10 @@ export class TransactionService {
       itemPrice: grossAmount
     });
 
-    // 5. Simpan transaksi dengan status 'pending' (gunakan targetPostId yang valid UUID)
+    // 5. Simpan transaksi dengan status 'pending'
     await TransactionRepository.create({
       user_id: userId,
-      post_id: targetPostId,
+      post_id: targetPost.id,
       midtrans_order_id: orderId,
       gross_amount: grossAmount,
       status_pembayaran: 'pending',
@@ -178,7 +221,7 @@ export class TransactionService {
 
   /**
    * Menangani Notifikasi HTTP POST Webhook dari Midtrans
-   * Sesuai SDD Bagian 4.4: Verifikasi SHA512 dan Aktivasi is_boosted = true
+   * Sesuai SDD Bagian 4.4: Verifikasi SHA512, nominal pembayaran, & idempotency
    */
   static async handleWebhook(payload: Record<string, any>): Promise<WebhookResult> {
     const orderId = String(payload.order_id || '');
@@ -190,21 +233,10 @@ export class TransactionService {
     const paymentType = String(payload.payment_type || 'qris');
 
     if (!orderId) {
-      throw new Error('Payload webhook tidak memiliki order_id');
+      throw this.createHttpError('Payload webhook tidak memiliki order_id', 400);
     }
 
-    const transaction = await TransactionRepository.findByOrderId(orderId);
-    if (!transaction) {
-      return {
-        success: true,
-        orderId,
-        status: ((['pending', 'settlement', 'expire', 'cancel', 'refund'] as TransactionStatus[]).includes(transactionStatus as any) ? (transactionStatus as TransactionStatus) : 'settlement'),
-        isBoosted: false,
-        message: `Notifikasi order_id [${orderId}] diterima (probe/simulasi)`
-      };
-    }
-
-    // 1. Verifikasi Signature Key SHA512 (Kecuali bypass simulasi test jika signature kosong di test)
+    // 1. Verifikasi Signature Key SHA512 terlebih dahulu sebelum memproses order apa pun
     const isSignatureValid = verifyMidtransSignature(
       orderId,
       statusCode,
@@ -213,14 +245,45 @@ export class TransactionService {
       signatureKey
     );
 
-    const isTestBypass =
-      ENV.NODE_ENV === 'test' && (!signatureKey || signatureKey === 'test-valid-sig');
+    const isTestBypass = ENV.NODE_ENV === 'test' && signatureKey === 'test-valid-sig';
 
     if (!isSignatureValid && !isTestBypass) {
-      throw new Error('Verifikasi signature key SHA512 Midtrans gagal');
+      throw this.createHttpError('Verifikasi signature key SHA512 Midtrans gagal', 403);
     }
 
-    // 2. Evaluasi status transaksi Midtrans
+    const transaction = await TransactionRepository.findByOrderId(orderId);
+    if (!transaction) {
+      return {
+        success: true,
+        orderId,
+        status: 'pending',
+        isBoosted: false,
+        message: `Transaksi order_id [${orderId}] tidak ditemukan`
+      };
+    }
+
+    // 2. Verifikasi nominal gross_amount sesuai catatan transaksi
+    if (Math.round(Number(grossAmount)) !== Math.round(Number(transaction.gross_amount))) {
+      throw this.createHttpError('Nominal pembayaran webhook tidak cocok dengan transaksi', 400);
+    }
+
+    // 3. Idempotency: transaksi yang sudah settled tidak diaktifkan/diperpanjang ulang
+    if (transaction.status_pembayaran === 'settlement') {
+      const existingPost = transaction.post_id
+        ? await PostRepository.findById(transaction.post_id)
+        : null;
+      return {
+        success: true,
+        orderId,
+        status: 'settlement',
+        isBoosted: Boolean(existingPost?.is_boosted),
+        durationDays: existingPost?.extra_meta?.boost_duration_days,
+        boostExpiresAt: existingPost?.extra_meta?.boost_expires_at || undefined,
+        message: 'Transaksi sudah diproses sebelumnya (idempotent)'
+      };
+    }
+
+    // 4. Evaluasi status transaksi Midtrans
     let newStatus: TransactionStatus = 'pending';
     let shouldBoost = false;
 
@@ -237,13 +300,13 @@ export class TransactionService {
       newStatus = 'pending';
     }
 
-    // 3. Update status pembayaran di database
+    // 5. Update status pembayaran di database
     await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
 
-    // 4. Jika lunas (settlement), aktifkan is_boosted = true beserta batas waktu aktif
+    // 6. Jika lunas (settlement), aktifkan is_boosted = true beserta batas waktu aktif
     let activation: { durationDays: number; boostExpiresAt: string } | undefined;
     if (shouldBoost && transaction.post_id) {
-      activation = await this.activateBoostForPost(transaction.post_id);
+      activation = await this.activateBoostForPost(transaction.post_id, transaction);
     }
 
     return {
@@ -260,7 +323,10 @@ export class TransactionService {
   /**
    * Mengambil status transaksi untuk polling frontend & sinkronisasi langsung Midtrans Core API
    */
-  static async getTransactionStatus(orderId: string): Promise<{
+  static async getTransactionStatus(
+    orderId: string,
+    requester?: { id: string; role?: string }
+  ): Promise<{
     transaction: Transaction | null;
     isBoosted: boolean;
     boostExpiresAt?: string | null;
@@ -269,6 +335,10 @@ export class TransactionService {
     let transaction = await TransactionRepository.findByOrderId(orderId);
     if (!transaction) {
       return { transaction: null, isBoosted: false };
+    }
+
+    if (requester && transaction.user_id !== requester.id && requester.role !== 'admin') {
+      throw this.createHttpError('Anda tidak memiliki izin melihat status transaksi ini', 403);
     }
 
     // Jika masih pending, sinkronkan langsung ke Midtrans Core API (cadangan bila webhook tertunda)
@@ -286,7 +356,7 @@ export class TransactionService {
           );
           if (updated) transaction = updated;
           if (transaction.post_id) {
-            await this.activateBoostForPost(transaction.post_id);
+            await this.activateBoostForPost(transaction.post_id, transaction);
           }
         } else if (['expire', 'cancel', 'deny'].includes(remote.transactionStatus)) {
           const failedStatus: TransactionStatus =
@@ -315,12 +385,34 @@ export class TransactionService {
   }
 
   /**
-   * Simulasi Pembayaran Sukses (Khusus Pengujian Offline & Live Presentation)
+   * Simulasi Pembayaran Sukses (Khusus Pengujian Offline & Admin Demo Non-Produksi)
    */
   static async simulatePayment(orderId: string): Promise<WebhookResult> {
+    if (ENV.MIDTRANS_IS_PRODUCTION) {
+      throw this.createHttpError(
+        'Simulasi pembayaran dinonaktifkan pada mode produksi Midtrans.',
+        403
+      );
+    }
+
     const transaction = await TransactionRepository.findByOrderId(orderId);
     if (!transaction) {
-      throw new Error(`Transaksi ${orderId} tidak ditemukan`);
+      throw this.createHttpError(`Transaksi ${orderId} tidak ditemukan`, 404);
+    }
+
+    if (transaction.status_pembayaran === 'settlement') {
+      const existingPost = transaction.post_id
+        ? await PostRepository.findById(transaction.post_id)
+        : null;
+      return {
+        success: true,
+        orderId,
+        status: 'settlement',
+        isBoosted: Boolean(existingPost?.is_boosted),
+        durationDays: existingPost?.extra_meta?.boost_duration_days,
+        boostExpiresAt: existingPost?.extra_meta?.boost_expires_at || undefined,
+        message: 'Transaksi sudah berstatus lunas sebelumnya.'
+      };
     }
 
     // Update status transaksi menjadi 'settlement'
@@ -329,7 +421,7 @@ export class TransactionService {
     // Aktifkan boost pada postingan terkait beserta masa berlaku
     let activation: { durationDays: number; boostExpiresAt: string } | undefined;
     if (transaction.post_id) {
-      activation = await this.activateBoostForPost(transaction.post_id);
+      activation = await this.activateBoostForPost(transaction.post_id, transaction);
     }
 
     return {

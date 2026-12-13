@@ -244,6 +244,21 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
       const banJson = await banRes.json();
       expect(banJson.success).toBe(true);
       expect(banJson.data.status).toBe('banned');
+      expect(banJson.data.password_hash).toBeUndefined();
+
+      // Akun yang sudah banned tidak boleh bisa diturunkan statusnya via flag (400)
+      const downgradeRes = await app.request('/api/admin/users/flag', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          user_id: newUserRes.user.id,
+          alasan: 'Coba flag akun yang sudah diban',
+        }),
+      });
+      expect(downgradeRes.status).toBe(400);
 
       // Verifikasi user yang diblokir tidak bisa login lagi
       await expect(
@@ -279,7 +294,9 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
         }),
       });
       expect(flagRes.status).toBe(200);
-      expect((await flagRes.json()).data.status).toBe('suspended');
+      const flagJson = await flagRes.json();
+      expect(flagJson.data.status).toBe('suspended');
+      expect(flagJson.data.password_hash).toBeUndefined();
 
       // 2. Akun dalam Mode Pantau tetap bisa login & membaca linimasa
       const watchedLogin = await AuthService.login({
@@ -381,7 +398,9 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
         body: JSON.stringify({ user_id: watchedUserId }),
       });
       expect(restoreRes.status).toBe(200);
-      expect((await restoreRes.json()).data.status).toBe('active');
+      const restoreJson = await restoreRes.json();
+      expect(restoreJson.data.status).toBe('active');
+      expect(restoreJson.data.password_hash).toBeUndefined();
 
       const restoredPostRes = await app.request('/api/posts/menfess', {
         method: 'POST',

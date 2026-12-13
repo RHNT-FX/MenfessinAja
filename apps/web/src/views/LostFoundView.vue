@@ -29,7 +29,8 @@ import { useRouter } from 'vue-router';
 
 interface LostFoundItem {
   id: string;
-  user_id: string;
+  user_id?: string;
+  is_owner?: boolean;
   tipe: 'Ditemukan' | 'Hilang' | 'Selesai';
   tipeRaw: 'Ditemukan' | 'Hilang';
   title: string;
@@ -158,6 +159,7 @@ async function loadReports() {
         return {
           id: item.id,
           user_id: item.user_id || '',
+          is_owner: Boolean(item.is_owner ?? (item.user_id && item.user_id === authStore.user?.id)),
           tipe,
           tipeRaw,
           title: item.extra_meta?.judul || 'Laporan Barang',
@@ -216,7 +218,8 @@ async function handleSubmitReport() {
         tipe_laporan: reportType.value,
         deskripsi: formCiri.value + (formWaktu.value ? ` (Waktu: ${formWaktu.value})` : ''),
         whatsapp: formWa.value,
-        media_url: imagePreview.value || undefined
+        media_url: imagePreview.value || undefined,
+        turnstile_token: turnstileToken.value
       })
     });
 
@@ -244,6 +247,7 @@ async function handleSubmitReport() {
       const newReport: LostFoundItem = {
         id: res.data.id,
         user_id: res.data.user_id || authStore.user?.id || '',
+        is_owner: true,
         tipe: tipeRaw,
         tipeRaw,
         title: formNamaBarang.value,
@@ -275,6 +279,7 @@ async function handleSubmitReport() {
   } catch (err: any) {
     alert(err.message || 'Gagal mengirim laporan');
   } finally {
+    turnstileToken.value = '';
     isSubmitting.value = false;
   }
 }
@@ -301,9 +306,8 @@ function buildWhatsappLink(item: LostFoundItem): string {
 function isOwnReport(item: LostFoundItem): boolean {
   return Boolean(
     authStore.isAuthenticated &&
-      authStore.user?.id &&
-      item.user_id &&
-      item.user_id === authStore.user.id
+      (item.is_owner === true ||
+        (authStore.user?.id && item.user_id && item.user_id === authStore.user.id))
   );
 }
 

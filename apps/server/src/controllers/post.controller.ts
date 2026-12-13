@@ -5,12 +5,52 @@
 
 import { CreateCommentSchema, CreateMenfessSchema, ReportPostSchema } from '@menfessin-aja/shared';
 import type { Context } from 'hono';
+import { ENV } from '../config/env.js';
+import { PostRepository } from '../repositories/post.repository.js';
 import { PostService } from '../services/post.service.js';
+import { TurnstileService } from '../services/turnstile.service.js';
+import {
+  serializeOwnPost,
+  serializePublicComment,
+  serializePublicPost,
+} from '../utils/post-serializer.js';
+
+async function verifyPostTurnstile(
+  c: Context,
+  body: Record<string, any>
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const token = typeof body?.turnstile_token === 'string' ? body.turnstile_token.trim() : '';
+
+  if (ENV.NODE_ENV === 'test') {
+    if (token === 'invalid-turnstile-token') {
+      return { ok: false, error: 'Verifikasi anti-bot Cloudflare gagal atau token kedaluwarsa.' };
+    }
+    return { ok: true };
+  }
+
+  if (!token) {
+    return {
+      ok: false,
+      error: 'Verifikasi anti-bot Cloudflare Turnstile wajib diselesaikan terlebih dahulu.'
+    };
+  }
+
+  const clientIp = c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for');
+  const isHuman = await TurnstileService.verify(token, clientIp);
+  if (!isHuman) {
+    return {
+      ok: false,
+      error: 'Verifikasi anti-bot Cloudflare gagal atau kedaluwarsa. Silakan verifikasi ulang.'
+    };
+  }
+
+  return { ok: true };
+}
 
 export class PostController {
   /**
    * GET /api/posts
-   * Mengambil daftar postingan publik
+   * Mengambil daftar postingan publik (disanitasi tanpa user_id, email, atau data pelapor)
    */
   static async getPosts(c: Context) {
     try {
@@ -33,7 +73,7 @@ export class PostController {
       return c.json({
         success: true,
         data: {
-          items: result.posts,
+          items: result.posts.map((p) => serializePublicPost(p, userId)),
           total: result.total,
           page,
           limit,
@@ -60,7 +100,7 @@ export class PostController {
       return c.json({
         success: true,
         data: {
-          items: result.posts,
+          items: result.posts.map((p) => serializeOwnPost(p)),
           total: result.total,
         },
       });
@@ -123,6 +163,11 @@ export class PostController {
       }
 
       const body = await c.req.json();
+      const turnstileCheck = await verifyPostTurnstile(c, body);
+      if (!turnstileCheck.ok) {
+        return c.json({ success: false, error: turnstileCheck.error }, 400);
+      }
+
       const parseResult = CreateMenfessSchema.safeParse(body);
       if (!parseResult.success) {
         return c.json({
@@ -168,7 +213,7 @@ export class PostController {
           message: isSuspendedReview
             ? 'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin. Kiriman berhasil disimpan dan masuk antrean moderasi (Waiting) untuk ditinjau terlebih dahulu.'
             : 'Menfess Anda terdeteksi memerlukan moderasi dan sedang ditinjau oleh admin.',
-          data: result.post,
+          data: serializeOwnPost(result.post),
           sanitization: result.sanitization,
           moderation: moderationMeta,
         }, 202);
@@ -178,12 +223,15 @@ export class PostController {
         success: true,
         flagged: false,
         message: 'Menfess berhasil dikirim dan ditayangkan!',
-        data: result.post,
+        data: serializeOwnPost(result.post),
         sanitization: result.sanitization,
         moderation: moderationMeta,
       }, 201);
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal mengirim menfess' }, 500);
+      return c.json(
+        { success: false, error: err.message || 'Gagal mengirim menfess' },
+        err?.statusCode || 500
+      );
     }
   }
 
@@ -199,6 +247,11 @@ export class PostController {
       }
 
       const body = await c.req.json();
+      const turnstileCheck = await verifyPostTurnstile(c, body);
+      if (!turnstileCheck.ok) {
+        return c.json({ success: false, error: turnstileCheck.error }, 400);
+      }
+
       if (!body.judul || !body.deskripsi || !body.harga) {
         return c.json({ success: false, error: 'Judul, deskripsi, dan harga wajib diisi' }, 400);
       }
@@ -227,7 +280,7 @@ export class PostController {
           message: isSuspendedReview
             ? 'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin. Kiriman berhasil disimpan dan masuk antrean moderasi (Waiting) untuk ditinjau terlebih dahulu.'
             : 'Iklan barang Anda terdeteksi memerlukan peninjauan moderator sebelum ditayangkan.',
-          data: post
+          data: serializeOwnPost(post)
         }, 202);
       }
 
@@ -235,10 +288,13 @@ export class PostController {
         success: true,
         flagged: false,
         message: 'Barang berhasil dipasang di marketplace!',
-        data: post
+        data: serializeOwnPost(post)
       }, 201);
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal memasang barang' }, 500);
+      return c.json(
+        { success: false, error: err.message || 'Gagal memasang barang' },
+        err?.statusCode || 500
+      );
     }
   }
 
@@ -254,6 +310,11 @@ export class PostController {
       }
 
       const body = await c.req.json();
+      const turnstileCheck = await verifyPostTurnstile(c, body);
+      if (!turnstileCheck.ok) {
+        return c.json({ success: false, error: turnstileCheck.error }, 400);
+      }
+
       if (!body.judul || !body.deskripsi || !body.lokasi) {
         return c.json({ success: false, error: 'Nama barang, lokasi, dan deskripsi wajib diisi' }, 400);
       }
@@ -286,7 +347,7 @@ export class PostController {
           message: isSuspendedReview
             ? 'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin. Kiriman berhasil disimpan dan masuk antrean moderasi (Waiting) untuk ditinjau terlebih dahulu.'
             : 'Laporan Anda memerlukan peninjauan moderator sebelum ditayangkan.',
-          data: post
+          data: serializeOwnPost(post)
         }, 202);
       }
 
@@ -294,10 +355,13 @@ export class PostController {
         success: true,
         flagged: false,
         message: 'Laporan berhasil dibuat!',
-        data: post
+        data: serializeOwnPost(post)
       }, 201);
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal membuat laporan' }, 500);
+      return c.json(
+        { success: false, error: err.message || 'Gagal membuat laporan' },
+        err?.statusCode || 500
+      );
     }
   }
 
@@ -316,10 +380,13 @@ export class PostController {
       return c.json({
         success: true,
         message: 'Postingan berhasil diterbitkan sebagai postingan reguler.',
-        data: post
+        data: serializeOwnPost(post)
       });
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal menerbitkan postingan' }, 400);
+      return c.json(
+        { success: false, error: err.message || 'Gagal menerbitkan postingan' },
+        err?.statusCode || 400
+      );
     }
   }
 
@@ -343,11 +410,13 @@ export class PostController {
       return c.json({
         success: true,
         message: 'Status postingan berhasil diperbarui menjadi selesai',
-        data: updated
+        data: serializeOwnPost(updated)
       });
     } catch (err: any) {
-      const status = err?.statusCode === 403 ? 403 : 500;
-      return c.json({ success: false, error: err.message || 'Gagal memperbarui status' }, status);
+      return c.json(
+        { success: false, error: err.message || 'Gagal memperbarui status' },
+        err?.statusCode || 500
+      );
     }
   }
 
@@ -385,11 +454,17 @@ export class PostController {
   static async getComments(c: Context) {
     try {
       const postId = c.req.param('id') || '';
+      const user = c.get('user');
+      const post = await PostRepository.findById(postId);
+      if (!post) {
+        return c.json({ success: false, error: 'Postingan tidak ditemukan' }, 404);
+      }
+
       const comments = await PostService.getComments(postId);
 
       return c.json({
         success: true,
-        data: comments,
+        data: comments.map((cm) => serializePublicComment(cm, postId, post.user_id, user?.id)),
       });
     } catch (err: any) {
       return c.json({ success: false, error: err.message || 'Gagal memuat komentar' }, 500);
@@ -424,11 +499,12 @@ export class PostController {
         parseResult.data.parent_id ?? null,
         user.status
       );
+      const post = await PostRepository.findById(postId);
 
       return c.json({
         success: true,
         message: 'Komentar berhasil ditambahkan',
-        data: comment,
+        data: serializePublicComment(comment, postId, post?.user_id || null, user.id),
       }, 201);
     } catch (err: any) {
       const status = err.statusCode || (err.message?.includes('ditolak oleh AI') ? 422 : 500);
@@ -456,7 +532,10 @@ export class PostController {
         message: 'Postingan berhasil dihapus'
       });
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal menghapus postingan' }, 400);
+      return c.json(
+        { success: false, error: err.message || 'Gagal menghapus postingan' },
+        err?.statusCode || 400
+      );
     }
   }
 

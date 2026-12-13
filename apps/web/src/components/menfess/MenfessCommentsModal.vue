@@ -1,7 +1,10 @@
 <script lang="ts">
+import type { Comment } from '@menfessin-aja/shared';
+
 export interface CommentModalPost {
   id: string;
-  user_id: string;
+  user_id?: string;
+  is_owner?: boolean;
   teks_konten: string;
   media_url?: string | null;
   created_at: string;
@@ -11,6 +14,13 @@ export interface CommentModalPost {
   isSuperchat: boolean;
   superchatRemaining?: string;
 }
+
+export type ModalCommentItem = Omit<Comment, 'user_id'> & {
+  user_id?: string;
+  author_key?: string;
+  is_op?: boolean;
+  is_self?: boolean;
+};
 </script>
 
 <script setup lang="ts">
@@ -21,7 +31,6 @@ export interface CommentModalPost {
 // - Mendukung saling balas antar komentar (root comment & reply-to-reply)
 //   dengan alias anonim konsisten per kiriman (Anonim (OP), Anonim #1, dst.).
 // =====================================================================
-import type { Comment } from '@menfessin-aja/shared';
 import YouTubePreviewCard from '@/components/common/YouTubePreviewCard.vue';
 import { stripYouTubeLinkFromText } from '@/utils/youtube';
 import {
@@ -45,14 +54,14 @@ interface AuthorMeta {
 }
 
 interface FlattenedReply {
-  comment: Comment;
+  comment: ModalCommentItem;
   depth: number;
   replyToLabel: string;
   replyToSnippet: string;
 }
 
 interface CommentThread {
-  root: Comment;
+  root: ModalCommentItem;
   replies: FlattenedReply[];
 }
 
@@ -66,7 +75,7 @@ interface ReplyTarget {
 const props = defineProps<{
   open: boolean;
   post: CommentModalPost | null;
-  comments: Comment[];
+  comments: ModalCommentItem[];
   isLoading: boolean;
   isSubmitting: boolean;
   submitError: string;
@@ -109,16 +118,27 @@ function formatRelativeTime(dateStr?: string): string {
 }
 
 // Peta alias anonim konsisten per kiriman agar pengguna bisa melacak siapa membalas siapa
+function getCommentActorKey(comment: ModalCommentItem): string {
+  return comment.author_key || comment.user_id || comment.id;
+}
+
 const authorInfoMap = computed<Map<string, AuthorMeta>>(() => {
   const map = new Map<string, AuthorMeta>();
   const postOwnerId = props.post?.user_id || '';
   let nextSeq = 1;
 
   for (const comment of props.comments) {
-    if (map.has(comment.user_id)) continue;
-    const isOp = Boolean(postOwnerId && comment.user_id === postOwnerId);
-    const isSelf = Boolean(props.currentUserId && comment.user_id === props.currentUserId);
-    map.set(comment.user_id, {
+    const actorKey = getCommentActorKey(comment);
+    if (map.has(actorKey)) continue;
+    const isOp =
+      typeof comment.is_op === 'boolean'
+        ? comment.is_op
+        : Boolean(postOwnerId && comment.user_id === postOwnerId);
+    const isSelf =
+      typeof comment.is_self === 'boolean'
+        ? comment.is_self
+        : Boolean(props.currentUserId && comment.user_id === props.currentUserId);
+    map.set(actorKey, {
       label: isOp ? 'Anonim (OP)' : `Anonim #${nextSeq++}`,
       isOp,
       isSelf
@@ -127,19 +147,23 @@ const authorInfoMap = computed<Map<string, AuthorMeta>>(() => {
   return map;
 });
 
-function getAuthorMeta(userId: string): AuthorMeta {
+function getAuthorMeta(comment: ModalCommentItem): AuthorMeta {
+  const actorKey = getCommentActorKey(comment);
   return (
-    authorInfoMap.value.get(userId) || {
-      label: 'Anonim',
-      isOp: false,
-      isSelf: Boolean(props.currentUserId && userId === props.currentUserId)
+    authorInfoMap.value.get(actorKey) || {
+      label: comment.is_op ? 'Anonim (OP)' : 'Anonim',
+      isOp: Boolean(comment.is_op),
+      isSelf:
+        typeof comment.is_self === 'boolean'
+          ? comment.is_self
+          : Boolean(props.currentUserId && comment.user_id === props.currentUserId)
     }
   );
 }
 
 // Peta lookup komentar + rootId untuk setiap komentar (mendukung uncollapse otomatis saat balasan masuk)
-const commentById = computed<Map<string, Comment>>(() => {
-  const map = new Map<string, Comment>();
+const commentById = computed<Map<string, ModalCommentItem>>(() => {
+  const map = new Map<string, ModalCommentItem>();
   for (const c of props.comments) {
     map.set(c.id, c);
   }
@@ -158,8 +182,8 @@ function resolveRootId(commentId: string): string {
 
 // Membangun struktur utas komentar (root -> daftar balasan terurut kronologis depth-first)
 const threads = computed<CommentThread[]>(() => {
-  const childrenMap = new Map<string, Comment[]>();
-  const roots: Comment[] = [];
+  const childrenMap = new Map<string, ModalCommentItem[]>();
+  const roots: ModalCommentItem[] = [];
 
   const sorted = [...props.comments].sort(
     (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
@@ -179,9 +203,9 @@ const threads = computed<CommentThread[]>(() => {
     const replies: FlattenedReply[] = [];
     const visited = new Set<string>([root.id]);
 
-    function walk(parentComment: Comment, depth: number) {
+    function walk(parentComment: ModalCommentItem, depth: number) {
       const children = childrenMap.get(parentComment.id) || [];
-      const parentLabel = getAuthorMeta(parentComment.user_id).label;
+      const parentLabel = getAuthorMeta(parentComment).label;
       const parentSnippet = getCommentSnippet(parentComment.isi_komentar);
 
       for (const child of children) {
@@ -202,8 +226,8 @@ const threads = computed<CommentThread[]>(() => {
   });
 });
 
-function startReply(target: Comment) {
-  const meta = getAuthorMeta(target.user_id);
+function startReply(target: ModalCommentItem) {
+  const meta = getAuthorMeta(target);
   const rootId = resolveRootId(target.id);
   replyingTo.value = {
     commentId: target.id,
@@ -440,16 +464,16 @@ watch(
                 <div class="flex items-center justify-between gap-2 text-[11px]">
                   <div class="flex flex-wrap items-center gap-1.5">
                     <span class="font-bold text-ink">
-                      {{ getAuthorMeta(thread.root.user_id).label }}
+                      {{ getAuthorMeta(thread.root).label }}
                     </span>
                     <span
-                      v-if="getAuthorMeta(thread.root.user_id).isOp"
+                      v-if="getAuthorMeta(thread.root).isOp"
                       class="px-1.5 py-0.2 bg-primary-soft text-primary text-[9px] font-bold uppercase rounded-xs"
                     >
                       OP
                     </span>
                     <span
-                      v-if="getAuthorMeta(thread.root.user_id).isSelf"
+                      v-if="getAuthorMeta(thread.root).isSelf"
                       class="px-1.5 py-0.2 bg-surface-muted text-ink-muted text-[9px] font-semibold rounded-xs border border-border"
                     >
                       Kamu
@@ -525,16 +549,16 @@ watch(
                   <div class="flex items-center justify-between gap-2 text-[11px]">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="font-bold text-ink">
-                        {{ getAuthorMeta(reply.comment.user_id).label }}
+                        {{ getAuthorMeta(reply.comment).label }}
                       </span>
                       <span
-                        v-if="getAuthorMeta(reply.comment.user_id).isOp"
+                        v-if="getAuthorMeta(reply.comment).isOp"
                         class="px-1.5 py-0.2 bg-primary-soft text-primary text-[9px] font-bold uppercase rounded-xs"
                       >
                         OP
                       </span>
                       <span
-                        v-if="getAuthorMeta(reply.comment.user_id).isSelf"
+                        v-if="getAuthorMeta(reply.comment).isSelf"
                         class="px-1.5 py-0.2 bg-surface-muted text-ink-muted text-[9px] font-semibold rounded-xs border border-border"
                       >
                         Kamu

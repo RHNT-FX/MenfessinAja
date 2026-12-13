@@ -201,10 +201,30 @@ export class PostService {
   static async deletePost(postId: string, userId: string, role?: string): Promise<boolean> {
     const post = await PostRepository.findById(postId);
     if (!post) {
-      throw new Error('Postingan tidak ditemukan');
+      const err = new Error('Postingan tidak ditemukan') as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
     }
     if (post.user_id !== userId && role !== 'admin') {
-      throw new Error('Anda tidak memiliki izin untuk menghapus postingan ini');
+      const err = new Error('Anda tidak memiliki izin untuk menghapus postingan ini') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 403;
+      throw err;
+    }
+    if (role !== 'admin' && (post.status === 'flagged' || post.status === 'rejected')) {
+      const err = new Error(
+        'Kiriman yang sedang ditinjau atau ditolak oleh moderator tidak dapat dihapus.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 403;
+      throw err;
+    }
+    if (role === 'admin' && post.status !== 'approved') {
+      const err = new Error(
+        'Hanya kiriman yang sudah di-ACC (approved) yang dapat dihapus oleh admin.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
     }
     return PostRepository.delete(postId);
   }
@@ -335,10 +355,23 @@ export class PostService {
   static async publishRegular(postId: string, userId: string, authorStatus?: UserStatus): Promise<Post> {
     const post = await PostRepository.findById(postId);
     if (!post) {
-      throw new Error('Postingan tidak ditemukan');
+      const err = new Error('Postingan tidak ditemukan') as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
     }
     if (post.user_id !== userId) {
-      throw new Error('Anda tidak memiliki akses untuk mengubah postingan ini');
+      const err = new Error('Anda tidak memiliki akses untuk mengubah postingan ini') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 403;
+      throw err;
+    }
+    if (post.status !== 'pending_payment') {
+      const err = new Error(
+        'Hanya kiriman berstatus menunggu pembayaran (pending_payment) yang dapat diterbitkan sebagai kiriman reguler.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
     }
     const updated = await PostRepository.update(postId, {
       status: authorStatus === 'suspended' ? 'flagged' : 'approved',
@@ -434,12 +467,26 @@ export class PostService {
       err.statusCode = 403;
       throw err;
     }
+    if (post.kategori !== 'marketplace' && post.kategori !== 'lost_found') {
+      const err = new Error(
+        'Hanya kiriman Marketplace atau Lost & Found yang dapat ditandai selesai.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
+    }
+    if (post.status !== 'approved') {
+      const err = new Error(
+        'Hanya kiriman yang sudah tayang (approved) yang dapat ditandai selesai/terjual.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
+    }
 
     return PostRepository.update(postId, {
       status: 'resolved',
       extra_meta: {
         is_resolved: true,
-        status_barang: 'Terjual'
+        status_barang: post.kategori === 'marketplace' ? 'Terjual' : 'Selesai'
       }
     });
   }

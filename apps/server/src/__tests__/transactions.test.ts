@@ -211,6 +211,7 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
         body: JSON.stringify({
           post_id: postForExpire.id,
           feature_type: 'boost_listing',
+          duration_days: 7,
           gross_amount: 5000
         })
       });
@@ -305,7 +306,7 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
 
       const simRes = await app.request(`/api/transactions/${orderId}/simulate`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${memberToken}` }
+        headers: { Authorization: `Bearer ${adminToken}` }
       });
 
       expect(simRes.status).toBe(200);
@@ -396,7 +397,7 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
       const beforeSim = Date.now();
       const simRes = await app.request(`/api/transactions/${json15.data.orderId}/simulate`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${memberToken}` }
+        headers: { Authorization: `Bearer ${adminToken}` }
       });
       expect(simRes.status).toBe(200);
 
@@ -485,6 +486,190 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
       expect(settledRes.status).toBe(200);
       const settledJson = await settledRes.json();
       expect(settledJson.data.items.every((t: any) => t.status_pembayaran === 'settlement')).toBe(true);
+    });
+  });
+
+  describe('7. Security Hardening Pembayaran, IDOR & Webhook Midtrans', () => {
+    it('menolak endpoint /simulate jika diakses oleh member biasa (403 Forbidden)', async () => {
+      const checkoutRes = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`
+        },
+        body: JSON.stringify({
+          post_id: testPost.id,
+          feature_type: 'superchat',
+          gross_amount: 1
+        })
+      });
+      expect(checkoutRes.status).toBe(201);
+      const checkoutJson = await checkoutRes.json();
+      expect(checkoutJson.data.grossAmount).toBe(5000);
+
+      const memberSimRes = await app.request(`/api/transactions/${checkoutJson.data.orderId}/simulate`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${memberToken}` }
+      });
+      expect(memberSimRes.status).toBe(403);
+    });
+
+    it('mencegah IDOR status transaksi serta checkout untuk postingan orang lain / postingan flagged', async () => {
+      const otherUser = await AuthService.register({
+        email: `other_pay_${Date.now()}@gmail.com`,
+        password: 'passwordAman123',
+        turnstile_token: 'valid-test-token'
+      });
+
+      const checkoutRes = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`
+        },
+        body: JSON.stringify({
+          post_id: testPost.id,
+          feature_type: 'superchat'
+        })
+      });
+      const { orderId } = (await checkoutRes.json()).data;
+
+      // Orang lain tidak boleh melihat status transaksi user lain (403)
+      const idorStatus = await app.request(`/api/transactions/${orderId}/status`, {
+        headers: { Authorization: `Bearer ${otherUser.token}` }
+      });
+      expect(idorStatus.status).toBe(403);
+
+      // Orang lain tidak boleh checkout postingan milik user lain (403)
+      const foreignCheckout = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${otherUser.token}`
+        },
+        body: JSON.stringify({
+          post_id: testPost.id,
+          feature_type: 'superchat'
+        })
+      });
+      expect(foreignCheckout.status).toBe(403);
+
+      // Postingan flagged tidak boleh di-checkout (400)
+      const flaggedPost = await PostRepository.create({
+        user_id: memberUser.id,
+        kategori: 'menfess',
+        teks_konten: 'Kiriman flagged tidak boleh diboost',
+        status: 'flagged',
+        ai_score: 0.9,
+        is_boosted: false,
+        upvotes_count: 0
+      });
+      const flaggedCheckout = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`
+        },
+        body: JSON.stringify({
+          post_id: flaggedPost.id,
+          feature_type: 'superchat'
+        })
+      });
+      expect(flaggedCheckout.status).toBe(400);
+    });
+
+    it('mencegah downgrade-race durasi boost (bayar 1 hari tidak boleh aktif 15 hari) dan memvalidasi signature/nominal/idempotency webhook', async () => {
+      const mktPost = await PostRepository.create({
+        user_id: memberUser.id,
+        kategori: 'marketplace',
+        teks_konten: 'Kamera mirrorless aman',
+        status: 'pending_payment',
+        ai_score: 0.01,
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { judul: 'Kamera Mirrorless', harga: 2500000, whatsapp: '081234567890' }
+      });
+
+      // Buat order 1 hari (Rp1.000) lalu order 15 hari (Rp10.000) pada post sama
+      const res1 = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
+        body: JSON.stringify({ post_id: mktPost.id, feature_type: 'boost_listing', duration_days: 1 })
+      });
+      const order1 = (await res1.json()).data.orderId;
+
+      const res15 = await app.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
+        body: JSON.stringify({ post_id: mktPost.id, feature_type: 'boost_listing', duration_days: 15 })
+      });
+      expect(res15.status).toBe(201);
+
+      // Signature salah wajib ditolak 403
+      const badSigWebhook = await app.request('/api/transactions/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: order1,
+          status_code: '200',
+          gross_amount: '1000.00',
+          signature_key: 'invalid-signature',
+          transaction_status: 'settlement'
+        })
+      });
+      expect(badSigWebhook.status).toBe(403);
+
+      // Nominal webhook palsu wajib ditolak 400
+      const tamperedSig = generateMidtransSignature(order1, '200', '99999.00', ENV.MIDTRANS_SERVER_KEY);
+      const tamperedAmountWebhook = await app.request('/api/transactions/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: order1,
+          status_code: '200',
+          gross_amount: '99999.00',
+          signature_key: tamperedSig,
+          transaction_status: 'settlement'
+        })
+      });
+      expect(tamperedAmountWebhook.status).toBe(400);
+
+      // Settle order1 (Rp1.000) -> boost harus 1 hari saja, BUKAN 15 hari
+      const validSig = generateMidtransSignature(order1, '200', '1000.00', ENV.MIDTRANS_SERVER_KEY);
+      const okWebhook = await app.request('/api/transactions/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: order1,
+          status_code: '200',
+          gross_amount: '1000.00',
+          signature_key: validSig,
+          transaction_status: 'settlement',
+          fraud_status: 'accept'
+        })
+      });
+      expect(okWebhook.status).toBe(200);
+      const okJson = await okWebhook.json();
+      expect(okJson.data.durationDays).toBe(1);
+
+      const postAfter = await PostRepository.findById(mktPost.id);
+      expect(postAfter?.extra_meta?.boost_duration_days).toBe(1);
+
+      // Webhook duplikat bersifat idempotent (tidak memperpanjang boost)
+      const dupWebhook = await app.request('/api/transactions/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: order1,
+          status_code: '200',
+          gross_amount: '1000.00',
+          signature_key: validSig,
+          transaction_status: 'settlement',
+          fraud_status: 'accept'
+        })
+      });
+      expect(dupWebhook.status).toBe(200);
+      expect((await dupWebhook.json()).data.message).toContain('idempotent');
     });
   });
 });

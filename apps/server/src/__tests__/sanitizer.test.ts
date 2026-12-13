@@ -57,5 +57,22 @@ describe('Sprint 2: Context-Aware ITK NIM & Phone Sanitizer Tests (NFR-002)', ()
       expect(res.text).toBe('Spam nomor ini ************');
       expect(res.count).toBe(1);
     });
+
+    it('menutup celah bypass word boundary, karakter zero-width, dan nomor HP 14 digit', () => {
+      const boundaryNim = sanitizeContent('Mau pinjam 11241059 catatannya dulu ya', { mode: 'partial' });
+      expect(boundaryNim.sanitizedText).toBe('Mau pinjam 11****59 catatannya dulu ya');
+      expect(boundaryNim.nimMaskedCount).toBe(1);
+
+      const zeroWidthBypass = sanitizeContent('Kontak 0812\u200B34567890 dan NIM 1124\u200B1059', {
+        mode: 'partial',
+      });
+      expect(zeroWidthBypass.sanitizedText).toBe('Kontak 0812****90 dan NIM 11****59');
+      expect(zeroWidthBypass.phoneMaskedCount).toBe(1);
+      expect(zeroWidthBypass.nimMaskedCount).toBe(1);
+
+      const longPhone = maskPhone('WA panjang 08123456789012 aktif', 'partial');
+      expect(longPhone.text).toBe('WA panjang 0812****12 aktif');
+      expect(longPhone.count).toBe(1);
+    });
   });
 });

@@ -2,10 +2,10 @@
 // ADMIN MODERATION SERVICE (SRS FR-006, FR-007, SDD 4.5, 4.8, 4.9)
 // =====================================================================
 
-import type { Post, UserStatus } from '@menfessin-aja/shared';
+import type { Post, User, UserStatus } from '@menfessin-aja/shared';
 import { ModerationRepository, type ModerationLogEntity } from '../repositories/moderation.repository.js';
 import { PostRepository, type FindPostsOptions, type PostWithMeta } from '../repositories/post.repository.js';
-import { UserRepository } from '../repositories/user.repository.js';
+import { UserRepository, type UserEntity } from '../repositories/user.repository.js';
 
 export interface ModeratePostInput {
   adminId: string;
@@ -16,6 +16,16 @@ export interface ModeratePostInput {
 }
 
 export class AdminService {
+  private static toSafeUser(user: UserEntity | null): User | null {
+    if (!user) return null;
+    return {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      status: user.status,
+      created_at: user.created_at,
+    };
+  }
   /**
    * Mengambil antrean postingan berstatus flagged ATAU yang memiliki laporan pengguna aktif
    */
@@ -178,8 +188,18 @@ export class AdminService {
       throw new Error('Pengguna tidak ditemukan');
     }
 
+    if (user.id === adminId) {
+      throw new Error('Tidak dapat memberi flag pada akun Anda sendiri');
+    }
+
     if (user.role === 'admin') {
       throw new Error('Tidak dapat memberi flag pada akun Administrator');
+    }
+
+    if (user.status === 'banned') {
+      throw new Error(
+        'Akun sudah diblokir permanen (banned). Gunakan Buka Blokir terlebih dahulu jika ingin mengubah status.'
+      );
     }
 
     const updatedUser = await UserRepository.updateStatus(userId, 'suspended');
@@ -193,7 +213,7 @@ export class AdminService {
       postSnippet: `Flag akun pengguna: ${user.email}`,
     });
 
-    return updatedUser;
+    return this.toSafeUser(updatedUser);
   }
 
   /**
@@ -222,7 +242,7 @@ export class AdminService {
       postSnippet: `Pemulihan akun pengguna: ${user.email}`,
     });
 
-    return updatedUser;
+    return this.toSafeUser(updatedUser);
   }
 
   /**
@@ -311,6 +331,10 @@ export class AdminService {
       throw new Error('Pengguna tidak ditemukan');
     }
 
+    if (user.id === adminId) {
+      throw new Error('Tidak dapat memblokir akun Anda sendiri');
+    }
+
     if (user.role === 'admin') {
       throw new Error('Tidak dapat memblokir sesama akun Administrator');
     }
@@ -327,7 +351,7 @@ export class AdminService {
       postSnippet: `Pemblokiran akun pengguna: ${user.email}`,
     });
 
-    return updatedUser;
+    return this.toSafeUser(updatedUser);
   }
 
   /**

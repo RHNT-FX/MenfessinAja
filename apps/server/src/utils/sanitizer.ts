@@ -51,17 +51,24 @@ const YEAR_LIKE_RE = /^(?:19\d{2}|20[0-3]\d)$/;
  * Konteks sebelum/sesudah angka yang menandakan BUKAN NIM (harga uang, kode voucher, ID game, dll.)
  */
 const NON_NIM_PREFIX_RE =
-  /(?:rp\.?|idr|harga|biaya|ukt|cicilan|gaji|total|bayar|nominal|saldo|transfer|kode(?:\s+pos|\s+promo|\s+voucher|\s+otp)?|voucher|token|pin|angka|tahun|jam|pukul|ruang|gedung|id(?:\s+game|\s+ml|\s+ff|\s+pubg|\s+mabar)?|mlbb|order|inv)\s*[:=-]?\s*$/i;
+  /\b(?:rp\.?|idr|harga|biaya|ukt|cicilan|gaji|total|bayar|nominal|saldo|transfer|kode(?:\s+pos|\s+promo|\s+voucher|\s+otp)?|voucher|token|pin|angka|tahun|jam|pukul|ruang|gedung|id(?:\s+game|\s+ml|\s+ff|\s+pubg|\s+mabar)?|mlbb|order|inv)\s*[:=-]?\s*$/i;
 
 const NON_NIM_SUFFIX_RE =
   /^\s*(?:ribu|rb|juta|jt|rupiah|wita|wib|wit|per\s*(?:bulan|tahun|hari)|\/(?:bln|thn|hari))\b/i;
 
 /**
- * Regex untuk mendeteksi nomor telepon seluler Indonesia (10-13 digit):
+ * Hapus karakter zero-width/invisible unicode agar penyamaran bypass PII tidak lolos
+ */
+function stripInvisibleChars(text: string): string {
+  return text.replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '');
+}
+
+/**
+ * Regex untuk mendeteksi nomor telepon seluler Indonesia (10-14 digit):
  * - 08123456789, 0812-3456-7890, 0812 3456 7890
  * - +6281234567890, +62 812-3456-7890, 6281234567890
  */
-export const PHONE_REGEX = /(?:\+62|(?<!\d)(?:62|0))[\s.-]?8[1-9](?:[\s.-]?\d){7,10}\b/g;
+export const PHONE_REGEX = /(?:\+62|(?<!\d)(?:62|0))[\s.-]?8[1-9](?:[\s.-]?\d){7,11}\b/g;
 
 function maskNimByMode(digits: string, mode: SanitizeMaskMode): string {
   if (mode === 'full') {
@@ -103,7 +110,8 @@ export function maskPhone(
   mode: SanitizeMaskMode = 'partial'
 ): { text: string; count: number } {
   let count = 0;
-  const masked = text.replace(PHONE_REGEX, (rawMatch) => {
+  const cleanText = stripInvisibleChars(text);
+  const masked = cleanText.replace(PHONE_REGEX, (rawMatch) => {
     const cleanDigits = rawMatch.replace(/[\s.-]/g, '');
 
     let normalized = cleanDigits;
@@ -137,9 +145,10 @@ export function maskNim(
   mode: SanitizeMaskMode = 'partial'
 ): { text: string; count: number } {
   let count = 0;
+  const cleanText = stripInvisibleChars(text);
 
   // Lapis 1: Label eksplisit (misal "NIM 11241059", "NIM 112411077", "NIM 1159", "NIM 23051204012")
-  let step1 = text.replace(
+  let step1 = cleanText.replace(
     EXPLICIT_LABELED_NIM_REGEX,
     (fullMatch, label: string, sep: string, digits: string) => {
       if (/^08[1-9]\d{7,11}$/.test(digits)) {
@@ -247,8 +256,10 @@ export function sanitizeContent(
     };
   }
 
+  const cleanContent = stripInvisibleChars(content);
+
   // 1. Sanitasi Nomor HP terlebih dahulu
-  const phoneResult = maskPhone(content, mode);
+  const phoneResult = maskPhone(cleanContent, mode);
 
   // 2. Sanitasi NIM (berlabel eksplisit, NIM ITK 8-9 digit, dan singkatan saat mode 'full')
   const nimResult = maskNim(phoneResult.text, mode);
