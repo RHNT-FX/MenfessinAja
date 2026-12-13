@@ -510,6 +510,179 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
       expect(marketIds).not.toContain(flaggedMenfess.id);
     });
 
+    it('mempertahankan status resolved saat laporan di-ACC, membersihkan boost saat reject, melarang moderasi pending_payment, mencegah pemilik hapus laporan tertunda, & mereset baseline laporan', async () => {
+      // 1. ACC laporan warga pada post berstatus resolved wajib tetap resolved
+      const resolvedPost = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'marketplace',
+        teks_konten: 'Laptop terjual dengan laporan warga',
+        media_url: null,
+        ai_score: 0.05,
+        status: 'resolved',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: {
+          judul: 'Laptop Terjual',
+          harga: 3000000,
+          pending_report_review: true,
+          reports_count: 1,
+          user_reports: [
+            {
+              user_id: 'reporter-1',
+              reason_category: 'penipuan_spam',
+              reason_label: 'Spam / Indikasi Penipuan',
+              created_at: new Date().toISOString(),
+            },
+          ],
+        },
+      });
+
+      const accResolvedRes = await app.request('/api/admin/posts/moderate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          post_id: resolvedPost.id,
+          keputusan: 'approve',
+          alasan: 'Laporan tidak terbukti, barang memang sudah terjual',
+        }),
+      });
+      expect(accResolvedRes.status).toBe(200);
+      expect((await accResolvedRes.json()).data.post.status).toBe('resolved');
+
+      // 2. Reject pada post boosted wajib mematikan is_boosted = false
+      const boostedFlagged = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Superchat terlapor yang akan ditolak',
+        media_url: null,
+        ai_score: 0.85,
+        status: 'flagged',
+        is_boosted: true,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat' },
+      });
+      const rejBoostRes = await app.request('/api/admin/posts/moderate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          post_id: boostedFlagged.id,
+          keputusan: 'reject',
+          alasan: 'Melanggar ketentuan',
+        }),
+      });
+      expect(rejBoostRes.status).toBe(200);
+      const rejBoostJson = await rejBoostRes.json();
+      expect(rejBoostJson.data.post.status).toBe('rejected');
+      expect(rejBoostJson.data.post.is_boosted).toBe(false);
+
+      // 3. Moderasi draf pending_payment wajib ditolak (400)
+      const draftPost = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Draf belum bayar QRIS',
+        media_url: null,
+        ai_score: 0.02,
+        status: 'pending_payment',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat', is_superchat: true },
+      });
+      const modDraftRes = await app.request('/api/admin/posts/moderate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          post_id: draftPost.id,
+          keputusan: 'approve',
+          alasan: 'Coba ACC draf belum lunas',
+        }),
+      });
+      expect(modDraftRes.status).toBe(400);
+
+      // 4. Pemilik tidak bisa menghapus kiriman saat masih punya laporan warga tertunda (403)
+      //    dan setelah Admin ACC, 1 laporan baru tidak langsung memicu auto-flag
+      const targetPost = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Menfess sehat yang dilaporkan secara tidak adil',
+        media_url: null,
+        ai_score: 0.04,
+        status: 'approved',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat' },
+      });
+
+      const u1 = await AuthService.register({
+        email: `rep1_${Date.now()}@gmail.com`,
+        password: 'password123',
+        turnstile_token: 'valid-test-token',
+      });
+      const u2 = await AuthService.register({
+        email: `rep2_${Date.now()}@gmail.com`,
+        password: 'password123',
+        turnstile_token: 'valid-test-token',
+      });
+      const u3 = await AuthService.register({
+        email: `rep3_${Date.now()}@gmail.com`,
+        password: 'password123',
+        turnstile_token: 'valid-test-token',
+      });
+
+      for (const tok of [u1.token, u2.token]) {
+        const repRes = await app.request(`/api/posts/${targetPost.id}/report`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tok}`,
+          },
+          body: JSON.stringify({ alasan_kategori: 'lainnya', detail: 'Laporan uji' }),
+        });
+        expect(repRes.status).toBe(201);
+      }
+
+      const ownerDelDuringReport = await app.request(`/api/posts/${targetPost.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(ownerDelDuringReport.status).toBe(403);
+
+      const clearReportsRes = await app.request('/api/admin/posts/moderate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          post_id: targetPost.id,
+          keputusan: 'approve',
+          alasan: 'Laporan sebelumnya aman',
+        }),
+      });
+      expect(clearReportsRes.status).toBe(200);
+
+      const singleNewReport = await app.request(`/api/posts/${targetPost.id}/report`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${u3.token}`,
+        },
+        body: JSON.stringify({ alasan_kategori: 'lainnya', detail: 'Laporan baru ke-3 historis' }),
+      });
+      expect(singleNewReport.status).toBe(201);
+      const singleNewJson = await singleNewReport.json();
+      expect(singleNewJson.data.autoFlagged).toBe(false);
+      expect((await PostRepository.findById(targetPost.id))?.status).toBe('approved');
+    });
+
     it('soft-delete memindahkan kiriman yang dihapus Admin atau Pemilik ke status=deleted (Terhapus) dan mengecualikannya dari Semua & linimasa', async () => {
       const adminTarget = await PostRepository.create({
         user_id: '00000000-0000-0000-0000-000000000002',

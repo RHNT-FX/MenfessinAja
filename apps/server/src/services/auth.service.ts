@@ -17,7 +17,8 @@ export interface JwtPayload {
 
 interface RegisterOtpJwtPayload {
   jti?: string;
-  purpose: OtpPurpose;
+  purpose: OtpPurpose | 'change_email_otp';
+  userId?: string;
   email: string;
   otpHash: string;
   otpExp: number;
@@ -36,7 +37,7 @@ export class AuthService {
     email: string,
     otpCode: string,
     otpExp: number,
-    purpose: 'register_otp' | 'reset_otp' = 'register_otp',
+    purpose: 'register_otp' | 'reset_otp' | 'change_email_otp' = 'register_otp',
     extraBinding = ''
   ): string {
     return crypto
@@ -550,6 +551,195 @@ export class AuthService {
     await UserRepository.updatePassword(user.id, newHash);
     return {
       token: this.generateToken({ ...user, password_hash: newHash }),
+    };
+  }
+
+  /**
+   * Meminta kode OTP 6 digit ke alamat email baru sebelum perubahan email di Profil
+   */
+  static async requestEmailChangeOtp(params: {
+    userId: string;
+    newEmail: string;
+    currentPassword: string;
+  }): Promise<{
+    otp_token: string;
+    expires_in_seconds: number;
+    resend_cooldown_seconds: number;
+    _test_otp_code?: string;
+  }> {
+    const normalizedEmail = (params.newEmail || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw new Error('Format alamat email baru tidak valid');
+    }
+    if (!params.currentPassword) {
+      throw new Error('Kata sandi saat ini wajib diisi untuk mengganti email');
+    }
+
+    const user = await UserRepository.findById(params.userId);
+    if (!user) {
+      throw new Error('Pengguna tidak ditemukan');
+    }
+    const isPasswordValid = await bcrypt.compare(params.currentPassword, user.password_hash);
+    if (!isPasswordValid) {
+      throw new Error('Kata sandi saat ini tidak sesuai');
+    }
+    if (normalizedEmail === user.email.toLowerCase()) {
+      throw new Error('Alamat email baru harus berbeda dari email saat ini');
+    }
+
+    const existingOwner = await UserRepository.findByEmail(normalizedEmail);
+    if (existingOwner && existingOwner.id !== user.id) {
+      throw new Error('Email tersebut sudah digunakan oleh akun lain.');
+    }
+
+    // Batas permintaan per email tetap memakai bucket 'register_otp' agar kompatibel dengan CHECK constraint DB
+    const recentCount = await OtpRepository.countRecentRequests(
+      normalizedEmail,
+      'register_otp',
+      OTP_RATE_LIMIT_WINDOW_SECONDS
+    );
+    if (recentCount >= OTP_RATE_LIMIT_PER_WINDOW) {
+      throw new Error(
+        'Terlalu banyak permintaan kode OTP untuk email ini. Mohon tunggu 15 menit sebelum mencoba lagi.'
+      );
+    }
+
+    const jti = crypto.randomUUID();
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    const otpExp = Math.floor(Date.now() / 1000) + OTP_TTL_SECONDS;
+    const otpHash = this.computeOtpHmac(
+      normalizedEmail,
+      otpCode,
+      otpExp,
+      'change_email_otp',
+      user.id
+    );
+
+    await OtpRepository.createChallenge({
+      jti,
+      email: normalizedEmail,
+      purpose: 'register_otp',
+      expiresAt: new Date(otpExp * 1000).toISOString(),
+      maxAttempts: OTP_MAX_ATTEMPTS,
+    });
+
+    const otpToken = jwt.sign(
+      {
+        jti,
+        purpose: 'change_email_otp',
+        userId: user.id,
+        email: normalizedEmail,
+        otpHash,
+        otpExp,
+      } satisfies RegisterOtpJwtPayload,
+      ENV.JWT_SECRET,
+      { expiresIn: OTP_TTL_SECONDS }
+    );
+
+    await EmailService.sendEmailChangeOtp(normalizedEmail, otpCode);
+
+    return {
+      otp_token: otpToken,
+      expires_in_seconds: OTP_TTL_SECONDS,
+      resend_cooldown_seconds: 60,
+      ...(ENV.NODE_ENV === 'test' ? { _test_otp_code: otpCode } : {}),
+    };
+  }
+
+  /**
+   * Memverifikasi OTP email baru dan menyimpan perubahan email pengguna
+   */
+  static async confirmEmailChange(params: {
+    userId: string;
+    newEmail: string;
+    otpCode: string;
+    otpToken: string;
+  }): Promise<{ user: User; token: string }> {
+    const normalizedEmail = (params.newEmail || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      throw new Error('Format alamat email baru tidak valid');
+    }
+
+    const trimmedOtp = (params.otpCode || '').trim();
+    if (!/^\d{6}$/.test(trimmedOtp) || !params.otpToken) {
+      throw new Error('Kode OTP 6 digit wajib dimasukkan untuk memverifikasi alamat email baru');
+    }
+
+    let decoded: RegisterOtpJwtPayload;
+    try {
+      decoded = jwt.verify(params.otpToken, ENV.JWT_SECRET) as RegisterOtpJwtPayload;
+    } catch (err: any) {
+      if (err?.name === 'TokenExpiredError') {
+        throw new Error('Kode OTP telah kedaluwarsa (lebih dari 5 menit). Silakan minta kode baru.');
+      }
+      throw new Error('Sesi verifikasi OTP tidak valid. Silakan minta kode OTP baru.');
+    }
+
+    if (
+      decoded.purpose !== 'change_email_otp' ||
+      decoded.userId !== params.userId ||
+      decoded.email !== normalizedEmail ||
+      !decoded.jti
+    ) {
+      throw new Error('Token OTP tidak sesuai dengan akun atau alamat email tujuan.');
+    }
+
+    if (decoded.otpExp < Math.floor(Date.now() / 1000)) {
+      throw new Error('Kode OTP telah kedaluwarsa. Silakan minta kode OTP baru.');
+    }
+
+    const expectedHmac = this.computeOtpHmac(
+      normalizedEmail,
+      trimmedOtp,
+      decoded.otpExp,
+      'change_email_otp',
+      params.userId
+    );
+    const expectedBuf = Buffer.from(expectedHmac, 'hex');
+    const providedBuf = Buffer.from(decoded.otpHash || '', 'hex');
+    const isCodeMatch =
+      expectedBuf.length === providedBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+    const verdict = await OtpRepository.verifyAttemptAndConsume({
+      jti: decoded.jti,
+      isCodeCorrect: isCodeMatch,
+    });
+    if (!verdict.ok) {
+      if (verdict.reason === 'max_attempts') {
+        throw new Error(
+          'Terlalu banyak percobaan OTP salah (maksimal 5x). Silakan minta kode OTP baru.'
+        );
+      }
+      if (verdict.reason === 'wrong_code') {
+        throw new Error(
+          `Kode OTP salah. Periksa kembali email baru Anda (sisa ${verdict.remainingAttempts} percobaan).`
+        );
+      }
+      throw new Error('Kode OTP salah atau sudah pernah digunakan. Silakan minta kode OTP baru.');
+    }
+
+    const existingOwner = await UserRepository.findByEmail(normalizedEmail);
+    if (existingOwner && existingOwner.id !== params.userId) {
+      throw new Error('Email tersebut sudah digunakan oleh akun lain.');
+    }
+
+    const updated = await UserRepository.updateEmail(params.userId, normalizedEmail);
+    if (!updated) {
+      throw new Error('Pengguna tidak ditemukan');
+    }
+
+    const safeUser: User = {
+      id: updated.id,
+      email: updated.email,
+      role: updated.role,
+      status: updated.status,
+      created_at: updated.created_at,
+    };
+
+    return {
+      user: safeUser,
+      token: this.generateToken(updated),
     };
   }
 }

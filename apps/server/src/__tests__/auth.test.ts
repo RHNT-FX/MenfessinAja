@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Hono } from 'hono';
+import { errorHandler } from '../middlewares/error.middleware.js';
+import { authRouter } from '../routes/auth.routes.js';
 import { AuthService } from '../services/auth.service.js';
 import { requireAuth, requireAdmin } from '../middlewares/auth.middleware.js';
 import { UserRepository } from '../repositories/user.repository.js';
@@ -337,5 +339,98 @@ describe('Sprint 1: Authentication & Authorization Tests', () => {
     });
 
     await expect(AuthService.verifyToken(newToken)).rejects.toThrow('kata sandi telah diubah');
+  });
+
+  it('mewajibkan kata sandi saat ini dan OTP 6 digit untuk mengganti email melalui PUT /api/auth/profile', async () => {
+    const authApp = new Hono();
+    authApp.onError(errorHandler);
+    authApp.route('/api/auth', authRouter);
+
+    const oldEmail = `old_mail_${Date.now()}@gmail.com`;
+    const newEmail = `new_mail_${Date.now()}@gmail.com`;
+    const reg = await AuthService.register({
+      email: oldEmail,
+      password: 'PasswordKuat123',
+      turnstile_token: 'demo-turnstile-token'
+    });
+
+    // 1. PUT /api/auth/profile langsung tanpa OTP wajib ditolak (400)
+    const directRes = await authApp.request('/api/auth/profile', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${reg.token}`
+      },
+      body: JSON.stringify({ email: newEmail })
+    });
+    expect(directRes.status).toBe(400);
+
+    // 2. Request OTP ganti email dengan kata sandi salah ditolak (400)
+    const wrongPassRes = await authApp.request('/api/auth/profile/request-email-otp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${reg.token}`
+      },
+      body: JSON.stringify({ email: newEmail, current_password: 'SalahPassword' })
+    });
+    expect(wrongPassRes.status).toBe(400);
+
+    // 3. Request OTP ke email milik user lain ditolak (409)
+    const takenRes = await authApp.request('/api/auth/profile/request-email-otp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${reg.token}`
+      },
+      body: JSON.stringify({ email: 'student@menfessinaja.ac.id', current_password: 'PasswordKuat123' })
+    });
+    expect(takenRes.status).toBe(409);
+
+    // 4. Request OTP valid -> kirim OTP ke email baru -> verifikasi via PUT /api/auth/profile berhasil
+    const otpReqRes = await authApp.request('/api/auth/profile/request-email-otp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${reg.token}`
+      },
+      body: JSON.stringify({ email: newEmail, current_password: 'PasswordKuat123' })
+    });
+    expect(otpReqRes.status).toBe(200);
+    const otpData = (await otpReqRes.json()).data;
+    expect(otpData.otp_token).toBeDefined();
+    expect(otpData._test_otp_code).toMatch(/^\d{6}$/);
+
+    const confirmRes = await authApp.request('/api/auth/profile', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${reg.token}`
+      },
+      body: JSON.stringify({
+        email: newEmail,
+        otp_code: otpData._test_otp_code,
+        otp_token: otpData.otp_token
+      })
+    });
+    expect(confirmRes.status).toBe(200);
+    const confirmJson = await confirmRes.json();
+    expect(confirmJson.data.user.email).toBe(newEmail);
+    expect(confirmJson.data.token).toBeDefined();
+
+    // 5. Anti-replay: token OTP yang sudah terpakai gagal jika dipakai lagi
+    const replayRes = await authApp.request('/api/auth/profile', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${confirmJson.data.token}`
+      },
+      body: JSON.stringify({
+        email: newEmail,
+        otp_code: otpData._test_otp_code,
+        otp_token: otpData.otp_token
+      })
+    });
+    expect(replayRes.status).toBe(400);
   });
 });

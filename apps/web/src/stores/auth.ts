@@ -142,12 +142,35 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function updateProfile(newEmail: string) {
+  async function requestEmailChangeOtp(
+    newEmail: string,
+    currentPassword: string
+  ): Promise<{
+    otp_token: string;
+    expires_in_seconds: number;
+    resend_cooldown_seconds: number;
+  }> {
+    isLoading.value = true;
+    try {
+      const response = await apiFetch('/api/auth/profile/request-email-otp', {
+        method: 'POST',
+        body: JSON.stringify({ email: newEmail, current_password: currentPassword })
+      });
+      if (!response?.data?.otp_token) {
+        throw new Error(response?.error || response?.message || 'Gagal mengirim kode OTP ke email baru');
+      }
+      return response.data;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  async function updateProfile(newEmail: string, otpCode: string, otpToken: string) {
     isLoading.value = true;
     try {
       const response = await apiFetch('/api/auth/profile', {
         method: 'PUT',
-        body: JSON.stringify({ email: newEmail })
+        body: JSON.stringify({ email: newEmail, otp_code: otpCode, otp_token: otpToken })
       });
       if (response.data?.user) {
         if (response.data.token) {
@@ -238,6 +261,7 @@ export const useAuthStore = defineStore('auth', () => {
     fetchCurrentUser,
     initFromStorage,
     updateProfile,
+    requestEmailChangeOtp,
     updatePassword
   };
 });

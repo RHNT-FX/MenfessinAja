@@ -87,27 +87,35 @@ export class TransactionService {
     return matchedDays;
   }
 
+  private static isPostEligibleForBoost(post: Post | null): boolean {
+    return Boolean(post && (post.status === 'pending_payment' || post.status === 'approved'));
+  }
+
   /**
    * Mengaktifkan status is_boosted beserta batas waktu aktif (24 jam untuk Superchat,
    * atau 1-15 hari sesuai transaksi yang benar-benar dibayar untuk Boost Marketplace).
+   * Jika kiriman sudah tidak memenuhi syarat (flagged/rejected/deleted/resolved/sold/hilang),
+   * aktivasi dilewati tanpa menggagalkan pencatatan status settlement transaksi.
    */
   private static async activateBoostForPost(
     postId: string,
     transaction?: Transaction
   ): Promise<{
+    boosted: boolean;
     durationDays: number;
     boostedAt: string;
     boostExpiresAt: string;
+    skipReason?: string;
   }> {
     const post = await PostRepository.findById(postId);
     if (!post) {
-      throw this.createHttpError('Postingan terkait transaksi tidak ditemukan', 404);
-    }
-    if (post.status === 'flagged' || post.status === 'rejected') {
-      throw this.createHttpError(
-        'Postingan yang ditahan atau ditolak moderasi tidak dapat diaktifkan boost-nya.',
-        400
-      );
+      return {
+        boosted: false,
+        durationDays: 1,
+        boostedAt: '',
+        boostExpiresAt: '',
+        skipReason: 'Postingan terkait transaksi tidak ditemukan.',
+      };
     }
 
     const durationDays = transaction
@@ -120,8 +128,14 @@ export class TransactionService {
     const boostedAt = new Date(nowMs).toISOString();
     const boostExpiresAt = computeBoostExpiresAt(durationDays, nowMs);
 
-    if (post.status === 'deleted') {
-      return { durationDays, boostedAt, boostExpiresAt };
+    if (!this.isPostEligibleForBoost(post)) {
+      return {
+        boosted: false,
+        durationDays,
+        boostedAt,
+        boostExpiresAt,
+        skipReason: `Status postingan (${post.status}) tidak memenuhi syarat aktivasi boost.`,
+      };
     }
 
     await PostRepository.update(postId, {
@@ -135,7 +149,7 @@ export class TransactionService {
       },
     });
 
-    return { durationDays, boostedAt, boostExpiresAt };
+    return { boosted: true, durationDays, boostedAt, boostExpiresAt };
   }
 
   /**
@@ -279,6 +293,7 @@ export class TransactionService {
         : null;
       const missedActivation = Boolean(
         existingPost &&
+          this.isPostEligibleForBoost(existingPost) &&
           (existingPost.status === 'pending_payment' ||
             (!existingPost.is_boosted && !existingPost.extra_meta?.boosted_at))
       );
@@ -288,10 +303,12 @@ export class TransactionService {
           success: true,
           orderId,
           status: 'settlement',
-          isBoosted: true,
-          durationDays: activation.durationDays,
-          boostExpiresAt: activation.boostExpiresAt,
-          message: 'Aktivasi boost berhasil dipulihkan untuk transaksi settlement.'
+          isBoosted: activation.boosted,
+          durationDays: activation.boosted ? activation.durationDays : undefined,
+          boostExpiresAt: activation.boosted ? activation.boostExpiresAt : undefined,
+          message: activation.boosted
+            ? 'Aktivasi boost berhasil dipulihkan untuk transaksi settlement.'
+            : activation.skipReason || 'Transaksi sudah berstatus settlement.'
         };
       }
       return {
@@ -299,8 +316,8 @@ export class TransactionService {
         orderId,
         status: 'settlement',
         isBoosted: Boolean(existingPost?.is_boosted),
-        durationDays: existingPost?.extra_meta?.boost_duration_days,
-        boostExpiresAt: existingPost?.extra_meta?.boost_expires_at || undefined,
+        durationDays: existingPost?.is_boosted ? existingPost?.extra_meta?.boost_duration_days : undefined,
+        boostExpiresAt: existingPost?.is_boosted ? existingPost?.extra_meta?.boost_expires_at || undefined : undefined,
         message: 'Transaksi sudah diproses sebelumnya (idempotent)'
       };
     }
@@ -347,23 +364,34 @@ export class TransactionService {
       };
     }
 
-    // 5. Jika lunas, aktifkan boost LEBIH DULU baru tandai settlement agar retry tetap aman jika gagal
-    let activation: { durationDays: number; boostExpiresAt: string } | undefined;
+    // 5. Jika lunas, evaluasi aktivasi boost lebih dulu baru simpan status settlement
+    let activation:
+      | {
+          boosted: boolean;
+          durationDays: number;
+          boostExpiresAt: string;
+          skipReason?: string;
+        }
+      | undefined;
     if (shouldBoost && transaction.post_id) {
       activation = await this.activateBoostForPost(transaction.post_id, transaction);
     }
 
-    // 6. Update status pembayaran di database
+    // 6. Update status pembayaran di database (tetap settlement walau aktivasi boost dilewati)
     await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
 
+    const boosted = Boolean(activation?.boosted);
     return {
       success: true,
       orderId,
       status: newStatus,
-      isBoosted: shouldBoost,
-      durationDays: activation?.durationDays,
-      boostExpiresAt: activation?.boostExpiresAt,
-      message: `Webhook berhasil diproses. Status: ${newStatus}`
+      isBoosted: boosted,
+      durationDays: boosted ? activation?.durationDays : undefined,
+      boostExpiresAt: boosted ? activation?.boostExpiresAt : undefined,
+      message:
+        shouldBoost && !boosted && activation?.skipReason
+          ? `Webhook settlement dicatat. ${activation.skipReason}`
+          : `Webhook berhasil diproses. Status: ${newStatus}`
     };
   }
 
@@ -462,22 +490,32 @@ export class TransactionService {
       };
     }
 
-    // Aktifkan boost lebih dulu, baru simpan status 'settlement'
-    let activation: { durationDays: number; boostExpiresAt: string } | undefined;
+    // Aktifkan boost lebih dulu (bila memenuhi syarat), lalu simpan status 'settlement'
+    let activation:
+      | {
+          boosted: boolean;
+          durationDays: number;
+          boostExpiresAt: string;
+          skipReason?: string;
+        }
+      | undefined;
     if (transaction.post_id) {
       activation = await this.activateBoostForPost(transaction.post_id, transaction);
     }
 
     await TransactionRepository.updateStatus(orderId, 'settlement', 'qris_simulated');
 
+    const boosted = Boolean(activation?.boosted);
     return {
       success: true,
       orderId,
       status: 'settlement',
-      isBoosted: true,
-      durationDays: activation?.durationDays,
-      boostExpiresAt: activation?.boostExpiresAt,
-      message: 'Simulasi pembayaran QRIS berhasil! Postingan kini berstatus Pinned/Superchat.'
+      isBoosted: boosted,
+      durationDays: boosted ? activation?.durationDays : undefined,
+      boostExpiresAt: boosted ? activation?.boostExpiresAt : undefined,
+      message: boosted
+        ? 'Simulasi pembayaran QRIS berhasil! Postingan kini berstatus Pinned/Superchat.'
+        : `Simulasi pembayaran dicatat sebagai settlement. ${activation?.skipReason || ''}`.trim()
     };
   }
 }

@@ -52,6 +52,7 @@ export function errorHandler(err: Error, c: Context) {
     msg.includes('minimal') ||
     msg.includes('wajib') ||
     msg.includes('tidak sesuai') ||
+    msg.includes('harus berbeda') ||
     msg.includes('tidak valid') ||
     msg.includes('Cloudflare') ||
     msg.includes('kedaluwarsa') ||

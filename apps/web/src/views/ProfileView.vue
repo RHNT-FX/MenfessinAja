@@ -29,7 +29,7 @@ import {
   Trash2,
   User as UserIcon
 } from 'lucide-vue-next';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 const authStore = useAuthStore();
@@ -38,23 +38,103 @@ const router = useRouter();
 type TabKey = 'profile' | 'security' | 'activity' | 'privacy';
 const activeTab = ref<TabKey>('profile');
 
-// --- Tab 1: Ganti Email State ---
+// --- Tab 1: Ganti Email State (Verifikasi Sandi + OTP ke Email Baru) ---
 const emailInput = ref(authStore.user?.email || '');
+const emailCurrentPassword = ref('');
+const showEmailPassword = ref(false);
+const emailStep = ref<'form' | 'otp'>('form');
+const emailOtpCode = ref('');
+const emailOtpToken = ref('');
+const emailResendCooldown = ref(0);
+let emailResendTimer: ReturnType<typeof setInterval> | null = null;
+const isRequestingEmailOtp = ref(false);
 const isSavingEmail = ref(false);
 const emailSuccess = ref('');
 const emailError = ref('');
 
+function clearEmailResendTimer() {
+  if (emailResendTimer) {
+    clearInterval(emailResendTimer);
+    emailResendTimer = null;
+  }
+}
+
+function startEmailResendCooldown(seconds: number) {
+  clearEmailResendTimer();
+  emailResendCooldown.value = seconds;
+  emailResendTimer = setInterval(() => {
+    if (emailResendCooldown.value <= 1) {
+      emailResendCooldown.value = 0;
+      clearEmailResendTimer();
+    } else {
+      emailResendCooldown.value -= 1;
+    }
+  }, 1000);
+}
+
 const emailValidation = computed(() => {
-  if (!emailInput.value.trim()) return 'Email wajib diisi';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailInput.value.trim())) {
+  const trimmed = emailInput.value.trim();
+  if (!trimmed) return 'Email wajib diisi';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
     return 'Format alamat email tidak valid';
+  }
+  if (trimmed.toLowerCase() === (authStore.user?.email || '').toLowerCase()) {
+    return 'Masukkan alamat email baru yang berbeda dari email saat ini';
   }
   return '';
 });
 
-async function handleUpdateEmail() {
+async function handleRequestEmailOtp(isResend = false) {
   if (emailValidation.value) {
     emailError.value = emailValidation.value;
+    return;
+  }
+  if (!emailCurrentPassword.value) {
+    emailError.value = 'Kata sandi saat ini wajib diisi untuk mengganti email';
+    return;
+  }
+  if (isResend && emailResendCooldown.value > 0) return;
+
+  emailError.value = '';
+  emailSuccess.value = '';
+  isRequestingEmailOtp.value = true;
+
+  try {
+    const res = await authStore.requestEmailChangeOtp(
+      emailInput.value.trim(),
+      emailCurrentPassword.value
+    );
+    emailOtpToken.value = res.otp_token;
+    emailOtpCode.value = '';
+    emailStep.value = 'otp';
+    startEmailResendCooldown(res.resend_cooldown_seconds || 60);
+    emailSuccess.value = isResend
+      ? `Kode OTP baru telah dikirim ulang ke ${emailInput.value.trim()}.`
+      : `Kode OTP 6 digit telah dikirim ke ${emailInput.value.trim()}.`;
+  } catch (err: any) {
+    emailError.value = err.message || 'Gagal mengirim kode OTP ke email baru';
+  } finally {
+    isRequestingEmailOtp.value = false;
+  }
+}
+
+function handleCancelEmailOtp() {
+  clearEmailResendTimer();
+  emailResendCooldown.value = 0;
+  emailStep.value = 'form';
+  emailOtpCode.value = '';
+  emailOtpToken.value = '';
+  emailError.value = '';
+  emailSuccess.value = '';
+}
+
+async function handleUpdateEmail() {
+  if (emailStep.value !== 'otp') {
+    await handleRequestEmailOtp(false);
+    return;
+  }
+  if (!/^\d{6}$/.test(emailOtpCode.value.trim())) {
+    emailError.value = 'Masukkan 6 digit kode OTP yang dikirim ke email baru Anda.';
     return;
   }
   emailError.value = '';
@@ -62,13 +142,23 @@ async function handleUpdateEmail() {
   isSavingEmail.value = true;
 
   try {
-    await authStore.updateProfile(emailInput.value.trim());
-    emailSuccess.value = 'Alamat email akun berhasil diperbarui!';
+    await authStore.updateProfile(
+      emailInput.value.trim(),
+      emailOtpCode.value.trim(),
+      emailOtpToken.value
+    );
+    clearEmailResendTimer();
+    emailResendCooldown.value = 0;
+    emailStep.value = 'form';
+    emailCurrentPassword.value = '';
+    emailOtpCode.value = '';
+    emailOtpToken.value = '';
+    emailSuccess.value = 'Alamat email baru berhasil diverifikasi dan diperbarui!';
     setTimeout(() => {
       emailSuccess.value = '';
-    }, 4000);
+    }, 5000);
   } catch (err: any) {
-    emailError.value = err.message || 'Gagal memperbarui email akun';
+    emailError.value = err.message || 'Gagal memverifikasi kode OTP';
   } finally {
     isSavingEmail.value = false;
   }
@@ -129,6 +219,10 @@ const deletingPostId = ref<string | null>(null);
 onMounted(() => {
   emailInput.value = authStore.user?.email || '';
   loadMyActivities();
+});
+
+onUnmounted(() => {
+  clearEmailResendTimer();
 });
 
 watch(
@@ -382,47 +476,129 @@ const userInitials = computed(() => {
             </div>
 
             <form @submit.prevent="handleUpdateEmail" class="space-y-4 text-xs">
-              <div>
-                <label class="block font-semibold text-ink mb-1.5">Alamat Email *</label>
-                <div class="relative">
-                  <Mail class="w-4 h-4 absolute left-3 top-3 text-ink-muted" />
+              <template v-if="emailStep === 'form'">
+                <div>
+                  <label class="block font-semibold text-ink mb-1.5">Alamat Email Baru *</label>
+                  <div class="relative">
+                    <Mail class="w-4 h-4 absolute left-3 top-3 text-ink-muted" />
+                    <input
+                      v-model="emailInput"
+                      type="email"
+                      required
+                      placeholder="nama@kampus.ac.id"
+                      class="w-full pl-9 pr-3 py-2.5 bg-canvas border rounded-sm focus:outline-none transition-colors"
+                      :class="emailInput && emailValidation ? 'border-red-400 focus:border-red-500' : 'border-border focus:border-ink'"
+                    />
+                  </div>
+                  <p v-if="emailInput && emailValidation" class="text-[11px] text-red-500 mt-1">
+                    {{ emailValidation }}
+                  </p>
+                  <p class="text-[11px] text-ink-muted mt-1">
+                    Kode OTP verifikasi akan dikirim ke alamat email baru ini.
+                  </p>
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-ink mb-1.5">Kata Sandi Saat Ini *</label>
+                  <div class="relative">
+                    <Lock class="w-4 h-4 absolute left-3 top-3 text-ink-muted" />
+                    <input
+                      v-model="emailCurrentPassword"
+                      :type="showEmailPassword ? 'text' : 'password'"
+                      required
+                      placeholder="Masukkan kata sandi saat ini untuk konfirmasi"
+                      class="w-full pl-9 pr-10 py-2.5 bg-canvas border border-border rounded-sm focus:outline-none focus:border-ink transition-colors"
+                    />
+                    <button
+                      type="button"
+                      @click="showEmailPassword = !showEmailPassword"
+                      class="absolute right-3 top-2.5 text-ink-muted hover:text-ink cursor-pointer"
+                    >
+                      <EyeOff v-if="showEmailPassword" class="w-4 h-4" />
+                      <Eye v-else class="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-ink mb-1.5">Peran Akun</label>
                   <input
-                    v-model="emailInput"
-                    type="email"
-                    required
-                    placeholder="nama@kampus.ac.id"
-                    class="w-full pl-9 pr-3 py-2.5 bg-canvas border rounded-sm focus:outline-none transition-colors"
-                    :class="emailInput && emailValidation ? 'border-red-400 focus:border-red-500' : 'border-border focus:border-ink'"
+                    :value="authStore.isAdmin ? 'Administrator / Moderator' : 'Anggota Biasa (Mahasiswa)'"
+                    type="text"
+                    disabled
+                    class="w-full p-2.5 bg-surface-muted border border-border rounded-sm text-ink-muted cursor-not-allowed font-medium"
                   />
                 </div>
-                <p v-if="emailInput && emailValidation" class="text-[11px] text-red-500 mt-1">
-                  {{ emailValidation }}
-                </p>
-                <p class="text-[11px] text-ink-muted mt-1">
-                  Contoh email kampus atau email pribadi yang aktif.
-                </p>
-              </div>
 
-              <div>
-                <label class="block font-semibold text-ink mb-1.5">Peran Akun</label>
-                <input
-                  :value="authStore.isAdmin ? 'Administrator / Moderator' : 'Anggota Biasa (Mahasiswa)'"
-                  type="text"
-                  disabled
-                  class="w-full p-2.5 bg-surface-muted border border-border rounded-sm text-ink-muted cursor-not-allowed font-medium"
-                />
-              </div>
+                <div class="pt-2">
+                  <button
+                    type="submit"
+                    :disabled="isRequestingEmailOtp || Boolean(emailValidation) || !emailCurrentPassword"
+                    class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-semibold py-2.5 px-5 rounded-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                  >
+                    <Loader2 v-if="isRequestingEmailOtp" class="w-3.5 h-3.5 animate-spin" />
+                    <span>Kirim Kode OTP Verifikasi</span>
+                  </button>
+                </div>
+              </template>
 
-              <div class="pt-2">
-                <button
-                  type="submit"
-                  :disabled="isSavingEmail || Boolean(emailValidation) || emailInput === authStore.user?.email"
-                  class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-semibold py-2.5 px-5 rounded-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed shadow-xs"
-                >
-                  <Loader2 v-if="isSavingEmail" class="w-3.5 h-3.5 animate-spin" />
-                  <span>Simpan Perubahan Email</span>
-                </button>
-              </div>
+              <template v-else>
+                <div class="p-3 bg-primary-soft/60 border border-primary/20 rounded-sm text-[11px] text-ink space-y-1">
+                  <div>
+                    Kode OTP 6 digit telah dikirim ke <strong class="text-primary">{{ emailInput.trim() }}</strong>.
+                  </div>
+                  <div class="text-ink-muted">
+                    Masukkan kode di bawah untuk menyelesaikan perubahan email (berlaku 5 menit).
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block font-semibold text-ink mb-1.5">Kode OTP 6 Digit *</label>
+                  <div class="relative">
+                    <KeyRound class="w-4 h-4 absolute left-3 top-3 text-ink-muted" />
+                    <input
+                      v-model="emailOtpCode"
+                      type="text"
+                      inputmode="numeric"
+                      maxlength="6"
+                      required
+                      placeholder="Contoh: 123456"
+                      class="w-full pl-9 pr-3 py-2.5 bg-canvas border border-border rounded-sm font-mono tracking-[0.25em] text-sm focus:outline-none focus:border-ink"
+                    />
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    :disabled="isSavingEmail || emailOtpCode.trim().length !== 6"
+                    class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-semibold py-2.5 px-5 rounded-sm transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                  >
+                    <Loader2 v-if="isSavingEmail" class="w-3.5 h-3.5 animate-spin" />
+                    <span>Verifikasi & Simpan Email</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    @click="handleRequestEmailOtp(true)"
+                    :disabled="isRequestingEmailOtp || emailResendCooldown > 0"
+                    class="px-3.5 py-2.5 border border-border bg-surface hover:bg-surface-muted text-ink font-semibold rounded-sm transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RotateCcw class="w-3.5 h-3.5" />
+                    <span>
+                      {{ emailResendCooldown > 0 ? `Kirim Ulang (${emailResendCooldown}s)` : 'Kirim Ulang OTP' }}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    @click="handleCancelEmailOtp"
+                    class="px-3 py-2.5 text-ink-muted hover:text-ink font-semibold cursor-pointer"
+                  >
+                    Ubah Email / Batal
+                  </button>
+                </div>
+              </template>
             </form>
           </div>
 

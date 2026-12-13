@@ -126,11 +126,12 @@ async function submitReport() {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-    @click.self="emit('close')"
-  >
+  <Teleport to="body">
+    <div
+      v-if="open"
+      class="fixed inset-0 z-[60] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      @click.self="emit('close')"
+    >
     <div class="bg-canvas border border-border w-full max-w-md p-6 rounded-sm shadow-2xl relative my-8">
       <button
         type="button"
@@ -241,4 +242,5 @@ async function submitReport() {
       </form>
     </div>
   </div>
+  </Teleport>
 </template>

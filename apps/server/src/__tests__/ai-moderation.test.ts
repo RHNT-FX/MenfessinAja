@@ -221,4 +221,35 @@ describe('Sprint 2 & Contextual AI NLP Moderation Tests (FR-003 & SDD 4.3)', () 
     expect(softHyphenUrl.isSafe).toBe(false);
     expect(softHyphenUrl.status).toBe('flagged');
   });
+
+  it('tidak memicu false-positive judol pada kalimat normal bertitik yang mengandung kata gacor/rungkad', async () => {
+    const safeRungkad = await AiModerationService.evaluateText(
+      'UTS kalkulus hari ini susah banget. Rungkad nilai IPK semester ini!'
+    );
+    expect(safeRungkad.isSafe).toBe(true);
+    expect(safeRungkad.status).toBe('approved');
+
+    const safeGacor = await AiModerationService.evaluateText(
+      'Hari ini presentasi lancar. Dosen bilang kelompok kami gacor banget!'
+    );
+    expect(safeGacor.isSafe).toBe(true);
+    expect(safeGacor.status).toBe('approved');
+
+    const safeEnglishConnector = await AiModerationService.evaluateText(
+      'UTS susah banget. In fact rungkad banget.'
+    );
+    expect(safeEnglishConnector.isSafe).toBe(true);
+    expect(safeEnglishConnector.status).toBe('approved');
+
+    // Domain judol disamarkan dengan spasi tetap tertangkap
+    const obfuscatedJudol = await AiModerationService.evaluateText('Daftar di slot88 . com');
+    expect(obfuscatedJudol.isSafe).toBe(false);
+    expect(obfuscatedJudol.flags).toContain('judol');
+
+    const urlWithJudolCue = await AiModerationService.evaluateText(
+      'https://www.godterinett.no/drikke/monster-energy/\n\ncoba main disitu, gacor parah'
+    );
+    expect(urlWithJudolCue.isSafe).toBe(false);
+    expect(urlWithJudolCue.flags).toContain('judol');
+  });
 });

@@ -13,5 +13,6 @@ authRouter.post('/forgot-password/reset', AuthController.resetPassword);
 
 // Terproteksi dengan JWT
 authRouter.get('/me', requireAuth, AuthController.me);
+authRouter.post('/profile/request-email-otp', requireAuth, AuthController.requestEmailChangeOtp);
 authRouter.put('/profile', requireAuth, AuthController.updateProfile);
 authRouter.put('/password', requireAuth, AuthController.updatePassword);

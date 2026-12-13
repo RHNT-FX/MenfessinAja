@@ -291,8 +291,15 @@ function detectBackhandedOrContradictoryInsult(
 }
 
 // Detektor Khusus Link/Situs Pornografi & Judi Online (Judol) Anti-Obfuscation
-const DOMAIN_TOKEN_SCAN_RE =
-  /\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,10}(?:\/[^\s<>'"`]*)?/gi;
+const UNAMBIGUOUS_TLD_PATTERN =
+  '(?:com|net|org|id|co|io|ly|tv|cc|gg|xyz|site|online|top|vip|club|pro|win|bet|fun|live|shop|store|info|biz|app|dev|cloud|link|click|space|tech|pw|ws|su|bz|xxx|porn|adult|cam|tube|icu|cfd|sbs|casino|poker|sg|uk|de|jp|kr|ru|cn|eu|nl|fr|es|pl|br|au|ca|gle|monster|games|world|today|digital|network|agency|center|zone|plus|page|web|mobi|asia|lat|bond|quest|rest|bar|uno|bid|cyou|buzz|life|work|host|press|run|rip|wtf|nz|za|tr|ua|kz|uz|pk|bd|lk|np|mm|kh|bn|th|vn|ph|my|hk|tw|se|ch|dk|cz|sk|hu|ro|bg|gr|pt|ie|fi|li)';
+const SHORT_CC_TLD_PATTERN = '(?:no|me|to|in|us|at|is|am|be|it|so|do|go|la|ai|im|ee|fm|sh|vc|ac|edu|gov)';
+const ALL_KNOWN_TLD_PATTERN = `(?:${UNAMBIGUOUS_TLD_PATTERN}|${SHORT_CC_TLD_PATTERN})`;
+
+const DOMAIN_TOKEN_SCAN_RE = new RegExp(
+  `\\b(?:https?:\\/\\/(?:[a-z0-9-]+\\.)+[a-z]{2,10}(?:\\/[^\\s<>'"\`]*)?|(?:[a-z0-9-]+\\.)+${ALL_KNOWN_TLD_PATTERN}\\b(?:\\/[^\\s<>'"\`]*)?)`,
+  'gi'
+);
 
 const SAFE_EXTERNAL_HOSTS = new Set([
   'youtube.com',
@@ -347,13 +354,24 @@ const JUDOL_COMBO_CUES: RegExp[] = [
   /\brtp\s*live\b/i
 ];
 
+const UNAMBIGUOUS_TLD_SPACING_RE = new RegExp(
+  `([a-z0-9-])\\s*\\.\\s*(${UNAMBIGUOUS_TLD_PATTERN})\\b`,
+  'g'
+);
+const SHORT_TLD_SPACING_RE = new RegExp(
+  `([a-z0-9-])\\s+\\.\\s*(${ALL_KNOWN_TLD_PATTERN})\\b`,
+  'g'
+);
+
 function normalizeDomainsForScan(input: string): string {
   return input
     .toLowerCase()
     .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
     .replace(/\[\.\]|\(\.\)|\{\.\}/g, '.')
     .replace(/\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*/gi, '.')
-    .replace(/([a-z0-9])\s*\.\s*([a-z]{2,10}\b)/g, '$1.$2');
+    .replace(/\bwww\s*\.\s*([a-z0-9-]+)/g, 'www.$1')
+    .replace(UNAMBIGUOUS_TLD_SPACING_RE, '$1.$2')
+    .replace(SHORT_TLD_SPACING_RE, '$1.$2');
 }
 
 function extractDomainHost(token: string): string {

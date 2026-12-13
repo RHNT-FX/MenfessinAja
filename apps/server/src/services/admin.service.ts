@@ -359,13 +359,32 @@ export class AdminService {
       throw err;
     }
 
-    // Perbarui status postingan (dan bersihkan antrean laporan jika disetujui admin)
-    const newStatus = keputusan === 'approve' ? 'approved' : 'rejected';
+    if (post.status === 'pending_payment') {
+      const err = new Error('Draf yang masih menunggu pembayaran QRIS tidak dapat dimoderasi.') as Error & {
+        statusCode?: number;
+      };
+      err.statusCode = 400;
+      throw err;
+    }
+
+    // Pertahankan status 'resolved'/'sold' saat admin menyetujui laporan warga, dan matikan boost bila ditolak
+    const newStatus =
+      keputusan === 'approve'
+        ? post.status === 'resolved' || post.status === 'sold'
+          ? post.status
+          : 'approved'
+        : 'rejected';
+    const existingReportsCount = Array.isArray(post.extra_meta?.user_reports)
+      ? post.extra_meta.user_reports.length
+      : Number(post.extra_meta?.reports_count || 0);
+
     const updatedPost = await PostRepository.update(postId, {
       status: newStatus,
+      ...(keputusan === 'reject' ? { is_boosted: false } : {}),
       extra_meta: {
         ...(post.extra_meta || {}),
         pending_report_review: false,
+        ...(keputusan === 'approve' ? { reports_cleared_count: existingReportsCount } : {}),
         moderated_by: adminId,
         moderated_at: new Date().toISOString(),
         moderation_decision: keputusan,

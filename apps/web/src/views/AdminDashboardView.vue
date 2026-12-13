@@ -633,10 +633,20 @@ async function handleModerate(keputusan: 'approve' | 'reject') {
           : `✕ Kiriman ${currentId.slice(0, 8)} ditolak, hilang dari Waiting, dan pindah ke daftar Rejected.`
       );
 
+      const preservedApproveStatus =
+        targetSnapshot.status === 'resolved' || targetSnapshot.status === 'sold'
+          ? targetSnapshot.status
+          : 'approved';
+
       const updatedPost: AdminPost = {
         ...targetSnapshot,
         ...(res.data?.post || {}),
-        status: keputusan === 'approve' ? 'approved' : 'rejected',
+        status:
+          res.data?.post?.status || (keputusan === 'approve' ? preservedApproveStatus : 'rejected'),
+        is_boosted:
+          keputusan === 'reject'
+            ? false
+            : Boolean(res.data?.post?.is_boosted ?? targetSnapshot.is_boosted),
         extra_meta: {
           ...(targetSnapshot.extra_meta || {}),
           ...(res.data?.post?.extra_meta || {}),

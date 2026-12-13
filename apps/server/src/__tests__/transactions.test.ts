@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { ENV } from '../config/env.js';
 import { PostRepository } from '../repositories/post.repository.js';
 import { TransactionRepository } from '../repositories/transaction.repository.js';
+import { postsRouter } from '../routes/posts.routes.js';
 import { transactionsRouter } from '../routes/transactions.routes.js';
 import { AuthService } from '../services/auth.service.js';
 import { generateMidtransSignature, verifyMidtransSignature } from '../utils/midtrans.js';
@@ -677,6 +678,123 @@ describe('Sprint 4: Midtrans Snap QRIS & Monetization Tests (FR-004, FR-005, SDD
       });
       expect(dupWebhook.status).toBe(200);
       expect((await dupWebhook.json()).data.message).toContain('idempotent');
+    });
+
+    it('mempertahankan transaksi saat draf pending_payment dibatalkan & mencatat settlement dengan aman meski post flagged/rejected/deleted/resolved', async () => {
+      const postApp = new Hono();
+      postApp.route('/api/posts', postsRouter);
+      postApp.route('/api/transactions', transactionsRouter);
+
+      // 1. Draf pending_payment yang sudah punya checkout pending di-soft-delete saat batal, sehingga transaksi selamat untuk webhook susulan
+      const draftPost = await PostRepository.create({
+        user_id: memberUser.id,
+        kategori: 'menfess',
+        teks_konten: 'Draf superchat dengan transaksi pending',
+        media_url: null,
+        ai_score: 0.03,
+        status: 'pending_payment',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat', is_superchat: true },
+      });
+
+      const checkoutRes = await postApp.request('/api/transactions/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
+        body: JSON.stringify({ post_id: draftPost.id, feature_type: 'superchat' }),
+      });
+      expect(checkoutRes.status).toBe(201);
+      const pendingOrderId = (await checkoutRes.json()).data.orderId;
+
+      const cancelDelRes = await postApp.request(`/api/posts/${draftPost.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(cancelDelRes.status).toBe(200);
+      const afterCancelPost = await PostRepository.findById(draftPost.id);
+      expect(afterCancelPost?.status).toBe('deleted');
+      expect(await TransactionRepository.findByOrderId(pendingOrderId)).not.toBeNull();
+
+      const lateSig = generateMidtransSignature(pendingOrderId, '200', '5000.00', ENV.MIDTRANS_SERVER_KEY);
+      const lateWebhook = await postApp.request('/api/transactions/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: pendingOrderId,
+          status_code: '200',
+          gross_amount: '5000.00',
+          signature_key: lateSig,
+          transaction_status: 'settlement',
+          fraud_status: 'accept',
+        }),
+      });
+      expect(lateWebhook.status).toBe(200);
+      const lateJson = await lateWebhook.json();
+      expect(lateJson.data.status).toBe('settlement');
+      expect(lateJson.data.isBoosted).toBe(false);
+      expect((await TransactionRepository.findByOrderId(pendingOrderId))?.status_pembayaran).toBe('settlement');
+      expect((await PostRepository.findById(draftPost.id))?.is_boosted).toBe(false);
+
+      // Webhook duplikat pada post deleted tidak mengklaim aktivasi ulang
+      const dupDeleted = await postApp.request('/api/transactions/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: pendingOrderId,
+          status_code: '200',
+          gross_amount: '5000.00',
+          signature_key: lateSig,
+          transaction_status: 'settlement',
+          fraud_status: 'accept',
+        }),
+      });
+      expect(dupDeleted.status).toBe(200);
+      const dupDeletedJson = await dupDeleted.json();
+      expect(dupDeletedJson.data.isBoosted).toBe(false);
+
+      // 2. Post menjadi flagged, rejected, atau resolved sebelum settlement tetap mencatat settlement 200 tanpa boost aktif
+      for (const targetStatus of ['flagged', 'rejected', 'resolved'] as const) {
+        const p = await PostRepository.create({
+          user_id: memberUser.id,
+          kategori: 'marketplace',
+          teks_konten: `Barang ${targetStatus} sebelum settlement`,
+          media_url: null,
+          ai_score: 0.05,
+          status: 'approved',
+          is_boosted: false,
+          upvotes_count: 0,
+          extra_meta: { judul: `Item ${targetStatus}`, harga: 25000 },
+        });
+        const co = await postApp.request('/api/transactions/checkout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
+          body: JSON.stringify({ post_id: p.id, feature_type: 'boost_listing', duration_days: 1 }),
+        });
+        expect(co.status).toBe(201);
+        const oid = (await co.json()).data.orderId;
+
+        await PostRepository.update(p.id, { status: targetStatus, is_boosted: false });
+
+        const sig = generateMidtransSignature(oid, '200', '1000.00', ENV.MIDTRANS_SERVER_KEY);
+        const wh = await postApp.request('/api/transactions/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            order_id: oid,
+            status_code: '200',
+            gross_amount: '1000.00',
+            signature_key: sig,
+            transaction_status: 'settlement',
+            fraud_status: 'accept',
+          }),
+        });
+        expect(wh.status).toBe(200);
+        const whJson = await wh.json();
+        expect(whJson.data.status).toBe('settlement');
+        expect(whJson.data.isBoosted).toBe(false);
+        expect((await TransactionRepository.findByOrderId(oid))?.status_pembayaran).toBe('settlement');
+        expect((await PostRepository.findById(p.id))?.is_boosted).toBe(false);
+      }
     });
   });
 });

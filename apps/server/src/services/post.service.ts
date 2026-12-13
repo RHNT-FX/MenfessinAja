@@ -17,6 +17,7 @@ import {
 } from '@menfessin-aja/shared';
 import { ModerationRepository, SYSTEM_AI_ADMIN_ID } from '../repositories/moderation.repository.js';
 import { PostRepository, type PostWithMeta } from '../repositories/post.repository.js';
+import { TransactionRepository } from '../repositories/transaction.repository.js';
 import { sanitizeContent } from '../utils/sanitizer.js';
 import { AiModerationService, type ModerationResult } from './ai-moderation.service.js';
 
@@ -232,6 +233,19 @@ export class PostService {
       err.statusCode = 400;
       throw err;
     }
+
+    const meta = post.extra_meta || {};
+    const hasPendingReport =
+      meta.pending_report_review === true ||
+      (meta.pending_report_review !== false && Number(meta.reports_count || 0) > 0);
+    if (role !== 'admin' && hasPendingReport) {
+      const err = new Error(
+        'Kiriman yang sedang memiliki laporan warga tertunda tidak dapat dihapus sebelum ditinjau moderator.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 403;
+      throw err;
+    }
+
     if (!isOwner && role === 'admin' && !['approved', 'resolved', 'sold'].includes(post.status)) {
       const err = new Error(
         'Hanya kiriman publik yang sudah ditayangkan yang dapat dihapus oleh admin.'
@@ -240,9 +254,35 @@ export class PostService {
       throw err;
     }
 
-    // Draf pembayaran QRIS yang dibatalkan tetap dihapus keras agar tidak memenuhi arsip Terhapus
+    // Draf pembayaran QRIS yang dibatalkan: hapus keras jika belum ada transaksi; jika ada transaksi pending,
+    // soft-delete agar FK ON DELETE CASCADE tidak menghapus catatan transaksi Midtrans
     if (post.status === 'pending_payment') {
-      return PostRepository.delete(postId);
+      const existingTxns = await TransactionRepository.findByPostId(postId);
+      if (existingTxns.length === 0) {
+        return PostRepository.delete(postId);
+      }
+      if (existingTxns.some((t) => t.status_pembayaran === 'settlement')) {
+        const err = new Error(
+          'Kiriman ini sudah memiliki pembayaran QRIS yang lunas dan tidak dapat dibatalkan sebagai draf.'
+        ) as Error & { statusCode?: number };
+        err.statusCode = 400;
+        throw err;
+      }
+
+      await PostRepository.update(postId, {
+        status: 'deleted',
+        is_boosted: false,
+        extra_meta: {
+          deleted_at: new Date().toISOString(),
+          deleted_by: isOwner ? 'owner' : 'admin',
+          deleted_by_id: userId,
+          ...(userEmail ? { deleted_by_email: userEmail } : {}),
+          deleted_reason: 'Draf pembayaran QRIS dibatalkan',
+          deleted_from_status: 'pending_payment',
+          pending_report_review: false,
+        },
+      });
+      return true;
     }
 
     await PostRepository.update(postId, {
@@ -666,6 +706,8 @@ export class PostService {
     const nextReports = [...existingReports, newReport];
     const nextReportedByIds = [...reportedByIds, reporterId];
     const nextCount = nextReports.length;
+    const clearedCount = Math.max(0, Number(meta.reports_cleared_count || 0));
+    const activeReportsCount = Math.max(0, nextCount - clearedCount);
 
     const existingFlags = Array.isArray(meta.moderation_flags)
       ? meta.moderation_flags.map(String)
@@ -675,8 +717,8 @@ export class PostService {
       ? existingFlags
       : [...existingFlags, reportFlag];
 
-    // Jika dilaporkan oleh >= 3 pengguna berbeda, otomatis tahan sementara ('flagged')
-    const autoFlagged = nextCount >= 3 && ['approved', 'resolved', 'sold'].includes(post.status);
+    // Jika dilaporkan oleh >= 3 pengguna berbeda setelah tinjauan terakhir, otomatis tahan ('flagged')
+    const autoFlagged = activeReportsCount >= 3 && ['approved', 'resolved', 'sold'].includes(post.status);
     const nextStatus: PostStatus = autoFlagged ? 'flagged' : post.status;
 
     const updatedPost = await PostRepository.update(postId, {
