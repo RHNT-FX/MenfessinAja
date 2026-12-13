@@ -431,5 +431,83 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
       );
       expect(restoredCommentRes.status).toBe(201);
     });
+
+    it('mendukung filter status=waiting pada GET /api/admin/posts untuk kiriman flagged dan laporan warga tertunda', async () => {
+      const flaggedMenfess = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Kiriman flagged waiting filter test',
+        media_url: null,
+        ai_score: 0.72,
+        status: 'flagged',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat' },
+      });
+
+      const reportedMarket = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'marketplace',
+        teks_konten: 'Barang marketplace dilaporkan warga waiting filter test',
+        media_url: null,
+        ai_score: 0.1,
+        status: 'approved',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: {
+          judul: 'Lapak Terlapor',
+          harga: 50000,
+          pending_report_review: true,
+          reports_count: 1,
+        },
+      });
+
+      const cleanApproved = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Kiriman bersih aman tanpa laporan',
+        media_url: null,
+        ai_score: 0.05,
+        status: 'approved',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat' },
+      });
+
+      const rejectedPost = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Kiriman sudah ditolak',
+        media_url: null,
+        ai_score: 0.9,
+        status: 'rejected',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat' },
+      });
+
+      const allWaitingRes = await app.request(
+        '/api/admin/posts?kategori=all&status=waiting&limit=100',
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      expect(allWaitingRes.status).toBe(200);
+      const allWaitingJson = await allWaitingRes.json();
+      expect(allWaitingJson.success).toBe(true);
+      const allIds = allWaitingJson.data.posts.map((p: any) => p.id);
+      expect(allIds).toContain(flaggedMenfess.id);
+      expect(allIds).toContain(reportedMarket.id);
+      expect(allIds).not.toContain(cleanApproved.id);
+      expect(allIds).not.toContain(rejectedPost.id);
+
+      const marketWaitingRes = await app.request(
+        '/api/admin/posts?kategori=marketplace&status=waiting&limit=100',
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      expect(marketWaitingRes.status).toBe(200);
+      const marketWaitingJson = await marketWaitingRes.json();
+      const marketIds = marketWaitingJson.data.posts.map((p: any) => p.id);
+      expect(marketIds).toContain(reportedMarket.id);
+      expect(marketIds).not.toContain(flaggedMenfess.id);
+    });
   });
 });

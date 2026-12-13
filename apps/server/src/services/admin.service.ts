@@ -2,10 +2,14 @@
 // ADMIN MODERATION SERVICE (SRS FR-006, FR-007, SDD 4.5, 4.8, 4.9)
 // =====================================================================
 
-import type { Post, User, UserStatus } from '@menfessin-aja/shared';
+import type { Post, PostStatus, User, UserStatus } from '@menfessin-aja/shared';
 import { ModerationRepository, type ModerationLogEntity } from '../repositories/moderation.repository.js';
 import { PostRepository, type FindPostsOptions, type PostWithMeta } from '../repositories/post.repository.js';
 import { UserRepository, type UserEntity } from '../repositories/user.repository.js';
+
+export interface AdminFindPostsOptions extends Omit<FindPostsOptions, 'status'> {
+  status?: PostStatus | 'all' | 'waiting';
+}
 
 export interface ModeratePostInput {
   adminId: string;
@@ -16,6 +20,14 @@ export interface ModeratePostInput {
 }
 
 export class AdminService {
+  private static hasPendingCitizenReport(post: PostWithMeta): boolean {
+    const meta = post.extra_meta || {};
+    return (
+      meta.pending_report_review === true ||
+      (meta.pending_report_review !== false && Number(meta.reports_count || 0) > 0)
+    );
+  }
+
   private static toSafeUser(user: UserEntity | null): User | null {
     if (!user) return null;
     return {
@@ -42,11 +54,7 @@ export class AdminService {
     }
 
     for (const p of publicResult.posts) {
-      const meta = p.extra_meta || {};
-      const hasPendingReport =
-        meta.pending_report_review === true ||
-        (meta.pending_report_review !== false && Number(meta.reports_count || 0) > 0);
-      if (hasPendingReport && !queueMap.has(p.id)) {
+      if (this.hasPendingCitizenReport(p) && !queueMap.has(p.id)) {
         queueMap.set(p.id, p);
       }
     }
@@ -87,11 +95,7 @@ export class AdminService {
     }
 
     for (const p of approvedResult.posts) {
-      const meta = p.extra_meta || {};
-      const hasPendingReport =
-        meta.pending_report_review === true ||
-        (meta.pending_report_review !== false && Number(meta.reports_count || 0) > 0);
-      if (hasPendingReport && !waitingMap.has(p.id)) {
+      if (this.hasPendingCitizenReport(p) && !waitingMap.has(p.id)) {
         waitingMap.set(p.id, p);
       }
     }
@@ -127,8 +131,48 @@ export class AdminService {
   /**
    * Memantau seluruh postingan biasa (menfess, marketplace, lost & found)
    */
-  static async getAllPosts(options: FindPostsOptions = {}): Promise<{ posts: PostWithMeta[]; total: number }> {
-    return PostRepository.findAll(options);
+  static async getAllPosts(options: AdminFindPostsOptions = {}): Promise<{ posts: PostWithMeta[]; total: number }> {
+    if (options.status === 'waiting') {
+      const [flaggedResult, publicResult] = await Promise.all([
+        PostRepository.findAll({
+          kategori: options.kategori,
+          status: 'flagged',
+          search: options.search,
+          page: 1,
+          limit: 100,
+        }),
+        PostRepository.findAll({
+          kategori: options.kategori,
+          statuses: ['approved', 'resolved', 'sold'],
+          search: options.search,
+          page: 1,
+          limit: 100,
+        }),
+      ]);
+
+      const waitingMap = new Map<string, PostWithMeta>();
+      for (const p of flaggedResult.posts) {
+        waitingMap.set(p.id, p);
+      }
+      for (const p of publicResult.posts) {
+        if (this.hasPendingCitizenReport(p) && !waitingMap.has(p.id)) {
+          waitingMap.set(p.id, p);
+        }
+      }
+
+      const merged = Array.from(waitingMap.values()).sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      );
+      const page = Math.max(1, options.page || 1);
+      const limit = Math.min(100, Math.max(1, options.limit || 20));
+      const start = (page - 1) * limit;
+      return {
+        posts: merged.slice(start, start + limit),
+        total: merged.length,
+      };
+    }
+
+    return PostRepository.findAll(options as FindPostsOptions);
   }
 
   /**

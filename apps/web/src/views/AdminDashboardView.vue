@@ -64,7 +64,7 @@ const activeSection = ref<AdminSection>(
 );
 const activeQueueStatusTab = ref<'waiting' | 'approved' | 'rejected'>('waiting');
 const activeCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
-const activeStatusFilter = ref<'semua' | 'approved' | 'flagged' | 'rejected' | 'resolved'>('semua');
+const activeStatusFilter = ref<'semua' | 'waiting' | 'approved' | 'flagged' | 'rejected' | 'resolved'>('semua');
 const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>('semua');
 const activeLogDecisionFilter = ref<'semua' | 'approve' | 'flagged_ai' | 'reject'>('semua');
 const activeTxnStatusFilter = ref<'semua' | 'settlement' | 'pending' | 'failed'>('semua');
@@ -159,6 +159,7 @@ watch(activeSection, (newSection) => {
 // Watcher debounce pencarian server untuk tab Pengguna + clear saat pindah tab
 let usersSearchDebounce: ReturnType<typeof setTimeout> | null = null;
 let usersRequestSeq = 0;
+let postsRequestSeq = 0;
 const pendingJumpPostId = ref<string | null>(null);
 
 function clearUsersSearchDebounce() {
@@ -213,6 +214,7 @@ function showFeedback(type: 'success' | 'danger' | 'info', message: string) {
 // =====================================================================
 
 async function loadAllPosts() {
+  const reqSeq = ++postsRequestSeq;
   isLoadingPosts.value = true;
   try {
     const params = new URLSearchParams();
@@ -231,6 +233,7 @@ async function loadAllPosts() {
     params.append('limit', '100');
 
     const res = await apiFetch(`/api/admin/posts?${params.toString()}`);
+    if (reqSeq !== postsRequestSeq) return;
     if (res.success && res.data) {
       allPosts.value = res.data.posts || [];
       totalPosts.value = res.data.total || allPosts.value.length;
@@ -242,9 +245,13 @@ async function loadAllPosts() {
       }
     }
   } catch (err: any) {
-    showFeedback('danger', err.message || 'Gagal memuat kiriman komunitas');
+    if (reqSeq === postsRequestSeq) {
+      showFeedback('danger', err.message || 'Gagal memuat kiriman komunitas');
+    }
   } finally {
-    isLoadingPosts.value = false;
+    if (reqSeq === postsRequestSeq) {
+      isLoadingPosts.value = false;
+    }
   }
 }
 
@@ -410,18 +417,25 @@ function selectPost(post: AdminPost) {
     : 'Konten perlu ditinjau ulang';
 }
 
+function isPostWaitingReview(post: AdminPost): boolean {
+  if (post.status === 'flagged') return true;
+  if (!['approved', 'resolved', 'sold'].includes(post.status)) return false;
+  const meta = post.extra_meta || {};
+  return (
+    meta.pending_report_review === true ||
+    (meta.pending_report_review !== false && Number(meta.reports_count || 0) > 0)
+  );
+}
+
 function openPostInQueue(post: AdminPost) {
   searchQueries.value.queue = '';
   pendingJumpPostId.value = post.id;
   if (post.status === 'rejected') {
     activeQueueStatusTab.value = 'rejected';
-  } else if (
-    ['approved', 'resolved', 'sold'].includes(post.status) &&
-    !post.extra_meta?.pending_report_review
-  ) {
-    activeQueueStatusTab.value = 'approved';
-  } else {
+  } else if (isPostWaitingReview(post)) {
     activeQueueStatusTab.value = 'waiting';
+  } else {
+    activeQueueStatusTab.value = 'approved';
   }
   activeCategoryFilter.value = 'semua';
   selectPost(post);
@@ -1083,7 +1097,7 @@ function formatTime(isoStr: string) {
           <div class="flex items-center gap-1.5 text-[11px] overflow-x-auto">
             <span class="text-ink-muted font-semibold mr-1">Status:</span>
             <button
-              v-for="st in ['semua', 'approved', 'flagged', 'rejected', 'resolved']"
+              v-for="st in ['semua', 'waiting', 'approved', 'flagged', 'rejected', 'resolved']"
               :key="st"
               @click="activeStatusFilter = st as any"
               class="px-2 py-0.5 rounded-xs capitalize font-medium transition-colors border"
@@ -1093,7 +1107,7 @@ function formatTime(isoStr: string) {
                   : 'bg-surface text-ink-muted border-border hover:text-ink'
               "
             >
-              {{ st === 'semua' ? 'Semua' : st }}
+              {{ st === 'semua' ? 'Semua' : st === 'waiting' ? 'Waiting' : st }}
             </button>
           </div>
         </div>
@@ -1147,6 +1161,14 @@ function formatTime(isoStr: string) {
                   ]"
                 >
                   {{ post.status }}
+                </span>
+
+                <!-- Waiting Review Badge -->
+                <span
+                  v-if="isPostWaitingReview(post)"
+                  class="px-2 py-0.5 bg-amber-50 text-amber-900 border border-amber-300 font-bold uppercase text-[10px] rounded-xs"
+                >
+                  Waiting
                 </span>
 
                 <!-- Boosted / Superchat Badge -->
@@ -1265,7 +1287,7 @@ function formatTime(isoStr: string) {
               <div class="flex flex-wrap items-center gap-2">
                 <!-- Quick Jump ke Antrean Moderasi jika status flagged atau punya laporan warga tertunda -->
                 <button
-                  v-if="post.status === 'flagged' || Boolean(post.extra_meta?.pending_report_review)"
+                  v-if="isPostWaitingReview(post)"
                   @click="openPostInQueue(post)"
                   class="px-2.5 py-1.5 bg-primary hover:bg-primary-hover text-white rounded-sm font-semibold text-[11px] flex items-center gap-1.5 transition-colors"
                   title="Tinjau dan ACC/Tolak kiriman ini di Antrean Moderasi"
