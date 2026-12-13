@@ -18,8 +18,9 @@ adminRouter.get('/posts', AdminController.getAllPosts);
 // 2. Hapus Postingan Tertentu oleh Admin
 adminRouter.delete('/posts/:id', AdminController.deletePost);
 
-// 3. Antrean konten mencurigakan / flagged
+// 3. Antrean konten mencurigakan / flagged (kompatibilitas lama & versi 3 bucket waiting/approved/rejected)
 adminRouter.get('/posts/flagged', AdminController.getFlaggedPosts);
+adminRouter.get('/posts/queue', AdminController.getModerationQueue);
 
 // 4. Aksi moderasi (Setujui / Tolak) & penulisan audit log
 adminRouter.post('/posts/moderate', AdminController.moderatePost);

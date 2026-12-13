@@ -61,6 +61,7 @@ function parseAdminSection(raw: unknown): AdminSection {
 const activeSection = ref<AdminSection>(
   parseAdminSection(Array.isArray(route.query.tab) ? route.query.tab[0] : route.query.tab)
 );
+const activeQueueStatusTab = ref<'waiting' | 'approved' | 'rejected'>('waiting');
 const activeCategoryFilter = ref<'semua' | 'menfess' | 'marketplace' | 'lost_found'>('semua');
 const activeStatusFilter = ref<'semua' | 'approved' | 'flagged' | 'rejected' | 'resolved'>('semua');
 const activeUserStatusFilter = ref<'semua' | 'active' | 'suspended' | 'banned'>('semua');
@@ -71,7 +72,9 @@ const searchQuery = ref('');
 // State data riil dari backend
 const allPosts = ref<AdminPost[]>([]);
 const totalPosts = ref(0);
-const flaggedPosts = ref<AdminPost[]>([]);
+const flaggedPosts = ref<AdminPost[]>([]); // Kategori Waiting (ditahan AI / laporan warga)
+const approvedQueuePosts = ref<AdminPost[]>([]); // Kategori ACC
+const rejectedQueuePosts = ref<AdminPost[]>([]); // Kategori Rejected
 const usersList = ref<User[]>([]);
 const totalUsers = ref(0);
 const auditLogs = ref<(ModerationLog & { admin_email?: string; post_snippet?: string })[]>([]);
@@ -231,19 +234,26 @@ async function loadUsers() {
 async function loadFlaggedQueue() {
   isLoadingQueue.value = true;
   try {
-    const res = await apiFetch('/api/admin/posts/flagged');
-    if (res.success && Array.isArray(res.data)) {
-      flaggedPosts.value = res.data;
+    const res = await apiFetch('/api/admin/posts/queue');
+    if (res.success && res.data) {
+      if (Array.isArray(res.data)) {
+        flaggedPosts.value = res.data;
+        approvedQueuePosts.value = [];
+        rejectedQueuePosts.value = [];
+      } else {
+        flaggedPosts.value = Array.isArray(res.data.waiting) ? res.data.waiting : [];
+        approvedQueuePosts.value = Array.isArray(res.data.approved) ? res.data.approved : [];
+        rejectedQueuePosts.value = Array.isArray(res.data.rejected) ? res.data.rejected : [];
+      }
+
       adminBadges.setCounts({ flagged: flaggedPosts.value.length });
-      if (flaggedPosts.value.length > 0) {
+
+      const activeList = currentQueueBucket.value;
+      if (activeList.length > 0) {
         const preserved = selectedPost.value
-          ? flaggedPosts.value.find((p) => p.id === selectedPost.value?.id)
+          ? activeList.find((p) => p.id === selectedPost.value?.id)
           : null;
-        const targetPost = preserved || flaggedPosts.value[0];
-        selectedPost.value = targetPost;
-        decisionNote.value = (targetPost.extra_meta?.moderation_flags as string[])?.length
-          ? `Terdeteksi indikasi: ${(targetPost.extra_meta?.moderation_flags as string[]).join(', ')}`
-          : 'Konten mencurigakan';
+        selectPost(preserved || activeList[0]);
       } else {
         selectedPost.value = null;
         decisionNote.value = '';
@@ -343,18 +353,30 @@ function selectPost(post: AdminPost) {
 }
 
 function openPostInQueue(post: AdminPost) {
+  if (post.status === 'rejected') {
+    activeQueueStatusTab.value = 'rejected';
+  } else if (post.status === 'approved' && !post.extra_meta?.pending_report_review) {
+    activeQueueStatusTab.value = 'approved';
+  } else {
+    activeQueueStatusTab.value = 'waiting';
+  }
   activeCategoryFilter.value = 'semua';
   selectPost(post);
-  activeSection.value = 'queue';
+  selectSection('queue');
 }
 
 // =====================================================================
 // 2. AKSI ADMIN (HAPUS POST, FLAG AKUN, BAN AKUN, UNBAN AKUN)
 // =====================================================================
 
-// Hapus postingan permanen
+// Hapus postingan permanen (hanya diizinkan untuk kiriman berstatus approved / ACC)
 async function handleDeletePost(post: AdminPost) {
   if (isProcessing.value) return;
+
+  if (post.status !== 'approved') {
+    showFeedback('info', 'Hanya kiriman yang sudah di-ACC yang dapat dihapus.');
+    return;
+  }
 
   const alasan = window.prompt(
     `Apakah Anda yakin ingin menghapus postingan ini secara permanen?\nID: ${post.id}\n\nMasukkan alasan penghapusan:`,
@@ -373,8 +395,15 @@ async function handleDeletePost(post: AdminPost) {
       showFeedback('danger', `✓ Postingan [${post.id.slice(0, 8)}] berhasil dihapus secara permanen.`);
       allPosts.value = allPosts.value.filter((p) => p.id !== post.id);
       flaggedPosts.value = flaggedPosts.value.filter((p) => p.id !== post.id);
+      approvedQueuePosts.value = approvedQueuePosts.value.filter((p) => p.id !== post.id);
+      rejectedQueuePosts.value = rejectedQueuePosts.value.filter((p) => p.id !== post.id);
+      totalPosts.value = Math.max(0, totalPosts.value - 1);
+      adminBadges.setCounts({
+        posts: totalPosts.value,
+        flagged: flaggedPosts.value.length
+      });
       if (selectedPost.value?.id === post.id) {
-        selectedPost.value = flaggedPosts.value[0] || null;
+        selectedPost.value = filteredFlaggedPosts.value[0] || null;
       }
       loadAuditLogs();
     }
@@ -500,7 +529,11 @@ async function handleModerate(keputusan: 'approve' | 'reject') {
   if (!selectedPost.value || isProcessing.value) return;
 
   isProcessing.value = true;
-  const currentId = selectedPost.value.id;
+  const targetSnapshot = selectedPost.value;
+  const currentId = targetSnapshot.id;
+  const noteText =
+    decisionNote.value ||
+    (keputusan === 'approve' ? 'Disetujui admin' : 'Ditolak karena melanggar pedoman');
 
   try {
     const res = await apiFetch('/api/admin/posts/moderate', {
@@ -508,7 +541,7 @@ async function handleModerate(keputusan: 'approve' | 'reject') {
       body: JSON.stringify({
         post_id: currentId,
         keputusan,
-        alasan: decisionNote.value || (keputusan === 'approve' ? 'Disetujui admin' : 'Ditolak karena melanggar pedoman')
+        alasan: noteText
       })
     });
 
@@ -516,19 +549,47 @@ async function handleModerate(keputusan: 'approve' | 'reject') {
       showFeedback(
         keputusan === 'approve' ? 'success' : 'danger',
         keputusan === 'approve'
-          ? `✓ Kiriman ${currentId.slice(0, 8)} disetujui dan langsung tayang di linimasa.`
-          : `✕ Kiriman ${currentId.slice(0, 8)} ditolak dan dicatat di log audit permanen.`
+          ? `✓ Kiriman ${currentId.slice(0, 8)} di-ACC, hilang dari Waiting, dan pindah ke daftar ACC.`
+          : `✕ Kiriman ${currentId.slice(0, 8)} ditolak, hilang dari Waiting, dan pindah ke daftar Rejected.`
       );
 
-      // Hapus dari antrean lokal
-      flaggedPosts.value = flaggedPosts.value.filter((p) => p.id !== currentId);
-      selectedPost.value = flaggedPosts.value.length > 0 ? flaggedPosts.value[0] : null;
+      const updatedPost: AdminPost = {
+        ...targetSnapshot,
+        ...(res.data?.post || {}),
+        status: keputusan === 'approve' ? 'approved' : 'rejected',
+        extra_meta: {
+          ...(targetSnapshot.extra_meta || {}),
+          ...(res.data?.post?.extra_meta || {}),
+          pending_report_review: false,
+          moderation_decision: keputusan,
+          moderation_reason: noteText,
+          moderated_at: res.data?.post?.extra_meta?.moderated_at || new Date().toISOString()
+        }
+      };
 
-      // Segarkan audit log & daftar posts
-      loadAuditLogs();
-      if (activeSection.value === 'posts') {
-        loadAllPosts();
+      // Hapus seketika dari daftar Waiting agar tidak menumpuk
+      flaggedPosts.value = flaggedPosts.value.filter((p) => p.id !== currentId);
+      adminBadges.setCounts({ flagged: flaggedPosts.value.length });
+
+      // Pindahkan ke daftar ACC atau Rejected tanpa duplikasi
+      approvedQueuePosts.value = approvedQueuePosts.value.filter((p) => p.id !== currentId);
+      rejectedQueuePosts.value = rejectedQueuePosts.value.filter((p) => p.id !== currentId);
+      if (keputusan === 'approve') {
+        approvedQueuePosts.value.unshift(updatedPost);
+      } else {
+        rejectedQueuePosts.value.unshift(updatedPost);
       }
+
+      selectedPost.value = filteredFlaggedPosts.value[0] || null;
+      if (selectedPost.value) {
+        selectPost(selectedPost.value);
+      } else {
+        decisionNote.value = '';
+      }
+
+      // Segarkan audit log & daftar semua kiriman
+      loadAuditLogs();
+      loadAllPosts();
     }
   } catch (err: any) {
     showFeedback('danger', err.message || 'Gagal mengeksekusi moderasi');
@@ -537,28 +598,35 @@ async function handleModerate(keputusan: 'approve' | 'reject') {
   }
 }
 
-// Hitung jumlah antrean per kategori untuk tab Antrean Moderasi
+// Daftar aktif berdasarkan kategori status di Antrean Moderasi (Waiting / ACC / Rejected)
+const currentQueueBucket = computed<AdminPost[]>(() => {
+  if (activeQueueStatusTab.value === 'approved') return approvedQueuePosts.value;
+  if (activeQueueStatusTab.value === 'rejected') return rejectedQueuePosts.value;
+  return flaggedPosts.value;
+});
+
+// Hitung jumlah antrean per jenis konten pada status tab yang sedang dipilih
 const queueCounts = computed(() => {
   let menfess = 0;
   let marketplace = 0;
   let lost_found = 0;
-  for (const p of flaggedPosts.value) {
+  for (const p of currentQueueBucket.value) {
     if (p.kategori === 'marketplace') marketplace++;
     else if (p.kategori === 'lost_found') lost_found++;
     else menfess++;
   }
   return {
-    all: flaggedPosts.value.length,
+    all: currentQueueBucket.value.length,
     menfess,
     marketplace,
     lost_found,
   };
 });
 
-// Filter antrean flagged lokal berdasarkan kategori & pencarian
+// Filter antrean lokal berdasarkan status bucket (Waiting/ACC/Rejected), kategori konten, & pencarian
 const filteredFlaggedPosts = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
-  return flaggedPosts.value.filter((p) => {
+  return currentQueueBucket.value.filter((p) => {
     const matchCategory =
       activeCategoryFilter.value === 'semua' || p.kategori === activeCategoryFilter.value;
     const matchSearch =
@@ -1072,12 +1140,13 @@ function formatTime(isoStr: string) {
                   <span>Tinjau / ACC</span>
                 </button>
 
-                <!-- Action 1: Hapus Kiriman -->
+                <!-- Action 1: Hapus Kiriman (khusus kiriman yang sudah di-ACC / approved) -->
                 <button
+                  v-if="post.status === 'approved'"
                   @click="handleDeletePost(post)"
                   :disabled="isProcessing"
                   class="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-sm font-semibold text-[11px] flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                  title="Hapus postingan ini secara permanen"
+                  title="Hapus postingan ACC ini secara permanen"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                   <span>Hapus Kiriman</span>
@@ -1125,17 +1194,75 @@ function formatTime(isoStr: string) {
       </div>
 
       <!-- ================================================================= -->
-      <!-- SECTION 2: ANTREAN MODERASI (FLAGGED QUEUE) -->
+      <!-- SECTION 2: ANTREAN MODERASI (WAITING / ACC / REJECTED) -->
       <!-- ================================================================= -->
       <div v-else-if="activeSection === 'queue'" class="space-y-4">
-        <!-- Filter Tabs Kategori Antrean -->
+        <!-- Kategori Status Moderasi: Waiting, ACC, & Rejected -->
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            @click="activeQueueStatusTab = 'waiting'"
+            class="px-3.5 py-2 rounded-sm font-semibold border transition-all inline-flex items-center gap-2 cursor-pointer"
+            :class="
+              activeQueueStatusTab === 'waiting'
+                ? 'bg-amber-50 border-amber-400 text-amber-950 font-bold shadow-2xs'
+                : 'bg-surface border-border text-ink-muted hover:text-ink hover:bg-surface-muted'
+            "
+          >
+            <span>Waiting</span>
+            <span
+              class="px-1.5 py-0.2 text-[10px] font-bold rounded-xs"
+              :class="
+                flaggedPosts.length > 0
+                  ? 'bg-amber-200 text-amber-950'
+                  : 'bg-surface-muted text-ink-muted'
+              "
+            >
+              {{ flaggedPosts.length }}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            @click="activeQueueStatusTab = 'approved'"
+            class="px-3.5 py-2 rounded-sm font-semibold border transition-all inline-flex items-center gap-2 cursor-pointer"
+            :class="
+              activeQueueStatusTab === 'approved'
+                ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-bold shadow-2xs'
+                : 'bg-surface border-border text-ink-muted hover:text-ink hover:bg-surface-muted'
+            "
+          >
+            <span>ACC</span>
+            <span class="px-1.5 py-0.2 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded-xs">
+              {{ approvedQueuePosts.length }}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            @click="activeQueueStatusTab = 'rejected'"
+            class="px-3.5 py-2 rounded-sm font-semibold border transition-all inline-flex items-center gap-2 cursor-pointer"
+            :class="
+              activeQueueStatusTab === 'rejected'
+                ? 'bg-red-50 border-red-400 text-red-900 font-bold shadow-2xs'
+                : 'bg-surface border-border text-ink-muted hover:text-ink hover:bg-surface-muted'
+            "
+          >
+            <span>Rejected</span>
+            <span class="px-1.5 py-0.2 bg-red-100 text-red-800 text-[10px] font-bold rounded-xs">
+              {{ rejectedQueuePosts.length }}
+            </span>
+          </button>
+        </div>
+
+        <!-- Filter Tabs Jenis Konten pada Kategori Terpilih -->
         <div class="flex items-center gap-4 sm:gap-6 border-b border-border pb-2.5 text-xs font-medium overflow-x-auto whitespace-nowrap">
           <button
             @click="activeCategoryFilter = 'semua'"
             class="pb-1 transition-colors shrink-0"
             :class="activeCategoryFilter === 'semua' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
-            Semua Antrean ({{ flaggedPosts.length }})
+            Semua ({{ queueCounts.all }})
           </button>
           <button
             @click="activeCategoryFilter = 'menfess'"
@@ -1156,14 +1283,14 @@ function formatTime(isoStr: string) {
             class="pb-1 transition-colors shrink-0"
             :class="activeCategoryFilter === 'lost_found' ? 'text-ink font-bold border-b-2 border-ink' : 'text-ink-muted hover:text-ink'"
           >
-            Lost & Found ({{ queueCounts.lost_found }})
+            Lost &amp; Found ({{ queueCounts.lost_found }})
           </button>
         </div>
 
         <!-- Loading State -->
         <div v-if="isLoadingQueue" class="p-12 text-center text-ink-muted text-xs flex flex-col items-center gap-2">
           <Loader2 class="w-5 h-5 animate-spin text-primary" />
-          <span>Memuat antrean konten ditandai...</span>
+          <span>Memuat data antrean moderasi...</span>
         </div>
 
         <!-- Empty State Antrean -->
@@ -1172,16 +1299,40 @@ function formatTime(isoStr: string) {
           class="p-12 text-center bg-surface border border-dashed border-border rounded-sm text-xs text-ink-muted space-y-2"
         >
           <CheckCircle2 class="w-8 h-8 text-emerald-600 mx-auto" />
-          <h3 class="font-bold text-ink text-sm">Semua Antrean Bersih!</h3>
-          <p>Tidak ada konten yang ditahan saat ini. Seluruh postingan komunitas kampus berstatus aman.</p>
+          <h3 class="font-bold text-ink text-sm">
+            {{
+              activeQueueStatusTab === 'waiting'
+                ? 'Semua Antrean Waiting Bersih!'
+                : activeQueueStatusTab === 'approved'
+                ? 'Belum ada kiriman yang di-ACC'
+                : 'Belum ada kiriman yang ditolak'
+            }}
+          </h3>
+          <p>
+            {{
+              activeQueueStatusTab === 'waiting'
+                ? 'Tidak ada konten yang menunggu tinjauan saat ini.'
+                : activeQueueStatusTab === 'approved'
+                ? 'Kiriman yang disetujui (ACC) dari antrean moderasi akan tampil di sini dan dapat dihapus bila diperlukan.'
+                : 'Kiriman yang ditolak dari antrean moderasi akan tercatat sebagai arsip di sini.'
+            }}
+          </p>
         </div>
 
         <!-- Table & Review Workbench Layout -->
         <div v-else class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          <!-- Left: Flagged Queue Table -->
+          <!-- Left: Queue Table -->
           <div class="xl:col-span-7 space-y-4">
             <div class="flex items-center justify-between text-[11px] text-ink-muted font-medium">
-              <span>Menunggu · Terbaru dahulu ↓</span>
+              <span>
+                {{
+                  activeQueueStatusTab === 'waiting'
+                    ? 'Waiting · Menunggu keputusan Admin ↓'
+                    : activeQueueStatusTab === 'approved'
+                    ? 'ACC · Sudah disetujui & tayang ↓'
+                    : 'Rejected · Sudah ditolak (arsip audit) ↓'
+                }}
+              </span>
               <span>Evaluasi Moderasi AI NLP</span>
             </div>
 
@@ -1204,7 +1355,27 @@ function formatTime(isoStr: string) {
                 >
                   <div class="sm:col-span-6 min-w-0">
                     <div class="flex items-center justify-between gap-2 text-[10px] text-ink-muted leading-tight mb-0.5">
-                      <span>{{ item.id.slice(0, 8) }} / {{ item.kategori }}</span>
+                      <span class="flex items-center gap-1.5">
+                        <span>{{ item.id.slice(0, 8) }} / {{ item.kategori }}</span>
+                        <span
+                          class="px-1.5 py-0.2 rounded-xs font-bold uppercase text-[9px]"
+                          :class="
+                            activeQueueStatusTab === 'waiting'
+                              ? 'bg-amber-100 text-amber-900'
+                              : activeQueueStatusTab === 'approved'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-red-100 text-red-800'
+                          "
+                        >
+                          {{
+                            activeQueueStatusTab === 'waiting'
+                              ? 'Waiting'
+                              : activeQueueStatusTab === 'approved'
+                              ? 'ACC'
+                              : 'Rejected'
+                          }}
+                        </span>
+                      </span>
                       <span class="sm:hidden font-mono">
                         {{ new Date(item.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) }} WIB
                       </span>
@@ -1245,13 +1416,34 @@ function formatTime(isoStr: string) {
           <div v-if="selectedPost" class="xl:col-span-5 bg-surface border border-border p-5 rounded-sm space-y-4 shadow-xs sticky top-24">
             <div class="flex items-center justify-between text-xs">
               <span class="font-mono font-bold text-ink">ID: {{ selectedPost.id.slice(0, 13) }}...</span>
-              <span class="px-2 py-0.5 bg-badge-superchatBg text-badge-superchatText font-bold text-[10px] rounded-xs uppercase">
-                Ditahan · Skor {{ Math.round((selectedPost.ai_score || 0) * 100) }}%
+              <span
+                class="px-2 py-0.5 font-bold text-[10px] rounded-xs uppercase"
+                :class="
+                  activeQueueStatusTab === 'waiting'
+                    ? 'bg-badge-superchatBg text-badge-superchatText'
+                    : activeQueueStatusTab === 'approved'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-red-100 text-red-800'
+                "
+              >
+                {{
+                  activeQueueStatusTab === 'waiting'
+                    ? `Waiting · Skor ${Math.round((selectedPost.ai_score || 0) * 100)}%`
+                    : activeQueueStatusTab === 'approved'
+                    ? `ACC · Skor ${Math.round((selectedPost.ai_score || 0) * 100)}%`
+                    : `Rejected · Skor ${Math.round((selectedPost.ai_score || 0) * 100)}%`
+                }}
               </span>
             </div>
 
             <h2 class="font-serif text-xl sm:text-2xl text-ink font-normal leading-snug">
-              Tinjau konteks, bukan cuma skor.
+              {{
+                activeQueueStatusTab === 'waiting'
+                  ? 'Tinjau konteks, bukan cuma skor.'
+                  : activeQueueStatusTab === 'approved'
+                  ? 'Kiriman sudah di-ACC Admin.'
+                  : 'Kiriman ini telah ditolak.'
+              }}
             </h2>
 
             <div class="text-[11px] text-ink-muted space-y-0.5 pb-2 border-b border-border">
@@ -1350,45 +1542,128 @@ function formatTime(isoStr: string) {
               </div>
             </div>
 
-            <!-- Decision Note Input -->
-            <div>
-              <label class="block text-xs font-semibold text-ink mb-1">Catatan keputusan / Alasan *</label>
-              <textarea
-                v-model="decisionNote"
-                rows="2"
-                placeholder="Tuliskan alasan persetujuan atau penolakan..."
-                class="w-full p-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink leading-relaxed"
-              ></textarea>
-            </div>
-
-            <!-- Action Buttons: Setujui / Tolak / Flag / Ban / Hapus -->
-            <div class="space-y-2 pt-1">
-              <div class="flex items-center gap-2">
-                <button
-                  @click="handleModerate('approve')"
-                  :disabled="isProcessing"
-                  class="flex-1 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center justify-center gap-1"
-                >
-                  <Loader2 v-if="isProcessing" class="w-3.5 h-3.5 animate-spin" />
-                  <span>Setujui</span>
-                </button>
-                <button
-                  @click="handleModerate('reject')"
-                  :disabled="isProcessing"
-                  class="flex-1 bg-badge-lostText hover:bg-red-800 active:scale-[0.99] text-white text-xs font-semibold py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center justify-center gap-1"
-                >
-                  <Loader2 v-if="isProcessing" class="w-3.5 h-3.5 animate-spin" />
-                  <span>Tolak</span>
-                </button>
+            <!-- Cabang A: Status WAITING (Input Catatan & Tombol ACC / Reject) -->
+            <template v-if="activeQueueStatusTab === 'waiting'">
+              <div>
+                <label class="block text-xs font-semibold text-ink mb-1">Catatan keputusan / Alasan *</label>
+                <textarea
+                  v-model="decisionNote"
+                  rows="2"
+                  placeholder="Tuliskan alasan persetujuan atau penolakan..."
+                  class="w-full p-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink leading-relaxed"
+                ></textarea>
               </div>
 
-              <!-- Extra Actions: Flag, Ban, Hapus Langsung -->
+              <div class="space-y-2 pt-1">
+                <div class="flex items-center gap-2">
+                  <button
+                    @click="handleModerate('approve')"
+                    :disabled="isProcessing"
+                    class="flex-1 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center justify-center gap-1"
+                  >
+                    <Loader2 v-if="isProcessing" class="w-3.5 h-3.5 animate-spin" />
+                    <span>Setujui (ACC)</span>
+                  </button>
+                  <button
+                    @click="handleModerate('reject')"
+                    :disabled="isProcessing"
+                    class="flex-1 bg-badge-lostText hover:bg-red-800 active:scale-[0.99] text-white text-xs font-semibold py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center justify-center gap-1"
+                  >
+                    <Loader2 v-if="isProcessing" class="w-3.5 h-3.5 animate-spin" />
+                    <span>Tolak</span>
+                  </button>
+                </div>
+
+                <!-- Sanksi Akun (tanpa tombol hapus karena status masih waiting) -->
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    @click="handleFlagUser(selectedPost.user_id, selectedPost.author_email)"
+                    :disabled="isProcessing"
+                    class="flex-1 bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
+                    title="Beri Flag pada akun pengirim"
+                  >
+                    <Flag class="w-3.5 h-3.5" />
+                    <span>Beri Flag Akun</span>
+                  </button>
+                  <button
+                    @click="handleBanUser(selectedPost.user_id, selectedPost.author_email)"
+                    :disabled="isProcessing"
+                    class="flex-1 bg-surface border border-badge-lostText text-badge-lostText hover:bg-badge-lostBg text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
+                    title="Blokir Akun Pengirim"
+                  >
+                    <UserX class="w-3.5 h-3.5" />
+                    <span>Blokir Akun</span>
+                  </button>
+                </div>
+              </div>
+
+              <p class="text-[10px] text-ink-muted leading-tight">
+                Menyetujui (ACC) atau menolak akan langsung memindahkan kiriman keluar dari daftar Waiting serta mencatat jejak audit permanen.
+              </p>
+            </template>
+
+            <!-- Cabang B: Status ACC (Tayang & Bisa Dihapus) -->
+            <template v-else-if="activeQueueStatusTab === 'approved'">
+              <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xs text-[11px] text-emerald-950 space-y-1">
+                <div class="font-bold">Status: Sudah di-ACC &amp; tayang di linimasa</div>
+                <div v-if="selectedPost.extra_meta?.moderated_at" class="text-emerald-800">
+                  Diputuskan pada: {{ formatTime(String(selectedPost.extra_meta.moderated_at)) }}
+                </div>
+                <div v-if="selectedPost.extra_meta?.moderation_reason" class="text-emerald-900">
+                  Catatan Admin: {{ selectedPost.extra_meta.moderation_reason }}
+                </div>
+              </div>
+
+              <div class="space-y-2 pt-1">
+                <button
+                  v-if="selectedPost.status === 'approved'"
+                  @click="handleDeletePost(selectedPost)"
+                  :disabled="isProcessing"
+                  class="w-full px-3 py-2 bg-red-600 text-white hover:bg-red-700 text-xs font-semibold rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+                  title="Hapus kiriman ACC ini permanen"
+                >
+                  <Trash2 class="w-3.5 h-3.5" />
+                  <span>Hapus Kiriman</span>
+                </button>
+
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    @click="handleFlagUser(selectedPost.user_id, selectedPost.author_email)"
+                    :disabled="isProcessing"
+                    class="flex-1 bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
+                  >
+                    <Flag class="w-3.5 h-3.5" />
+                    <span>Beri Flag Akun</span>
+                  </button>
+                  <button
+                    @click="handleBanUser(selectedPost.user_id, selectedPost.author_email)"
+                    :disabled="isProcessing"
+                    class="flex-1 bg-surface border border-badge-lostText text-badge-lostText hover:bg-badge-lostBg text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
+                  >
+                    <UserX class="w-3.5 h-3.5" />
+                    <span>Blokir Akun</span>
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <!-- Cabang C: Status REJECTED (Arsip Audit, Tanpa Tombol Hapus) -->
+            <template v-else>
+              <div class="p-3 bg-red-50 border border-red-200 rounded-xs text-[11px] text-red-950 space-y-1">
+                <div class="font-bold">Status: Ditolak (Rejected) — Tidak tayang di linimasa</div>
+                <div v-if="selectedPost.extra_meta?.moderated_at" class="text-red-800">
+                  Ditolak pada: {{ formatTime(String(selectedPost.extra_meta.moderated_at)) }}
+                </div>
+                <div v-if="selectedPost.extra_meta?.moderation_reason" class="text-red-900">
+                  Alasan Penolakan: {{ selectedPost.extra_meta.moderation_reason }}
+                </div>
+              </div>
+
               <div class="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   @click="handleFlagUser(selectedPost.user_id, selectedPost.author_email)"
                   :disabled="isProcessing"
                   class="flex-1 bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
-                  title="Beri Flag pada akun pengirim"
                 >
                   <Flag class="w-3.5 h-3.5" />
                   <span>Beri Flag Akun</span>
@@ -1397,25 +1672,16 @@ function formatTime(isoStr: string) {
                   @click="handleBanUser(selectedPost.user_id, selectedPost.author_email)"
                   :disabled="isProcessing"
                   class="flex-1 bg-surface border border-badge-lostText text-badge-lostText hover:bg-badge-lostBg text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
-                  title="Blokir Akun Pengirim"
                 >
                   <UserX class="w-3.5 h-3.5" />
                   <span>Blokir Akun</span>
                 </button>
-                <button
-                  @click="handleDeletePost(selectedPost)"
-                  :disabled="isProcessing"
-                  class="px-3 py-1.5 bg-red-600 text-white hover:bg-red-700 text-xs font-semibold rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
-                  title="Hapus kiriman ini permanen"
-                >
-                  <Trash2 class="w-3.5 h-3.5" />
-                </button>
               </div>
-            </div>
 
-            <p class="text-[10px] text-ink-muted leading-tight">
-              Menyetujui akan membuat postingan langsung tayang di linimasa. Menolak, menghapus, atau memblokir akun akan mencatat jejak audit permanen.
-            </p>
+              <p class="text-[10px] text-ink-muted leading-tight">
+                Kiriman berstatus Rejected disimpan sebagai arsip audit moderasi; hanya kiriman yang sudah di-ACC yang dapat dihapus dari linimasa.
+              </p>
+            </template>
           </div>
         </div>
       </div>

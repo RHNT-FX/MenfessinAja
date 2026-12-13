@@ -47,6 +47,74 @@ export class AdminService {
   }
 
   /**
+   * Mengambil daftar antrean moderasi yang dipisahkan menjadi 3 kategori:
+   * - waiting: kiriman ditahan ('flagged') atau kiriman aktif dengan laporan warga tertunda
+   * - approved: kiriman yang sudah di-ACC Admin (termasuk yang dimoderasi dari antrean / log approve)
+   * - rejected: kiriman yang ditolak ('rejected') oleh Admin
+   */
+  static async getModerationBuckets(): Promise<{
+    waiting: PostWithMeta[];
+    approved: PostWithMeta[];
+    rejected: PostWithMeta[];
+  }> {
+    const [flaggedResult, approvedResult, rejectedResult, logs] = await Promise.all([
+      PostRepository.findAll({ status: 'flagged', limit: 100 }),
+      PostRepository.findAll({ status: 'approved', limit: 100 }),
+      PostRepository.findAll({ status: 'rejected', limit: 100 }),
+      ModerationRepository.getLogs(100),
+    ]);
+
+    const approvedLogPostIds = new Set(
+      logs
+        .filter((log) => log.keputusan === 'approve' && log.post_id)
+        .map((log) => String(log.post_id))
+    );
+
+    const waitingMap = new Map<string, PostWithMeta>();
+
+    for (const p of flaggedResult.posts) {
+      waitingMap.set(p.id, p);
+    }
+
+    for (const p of approvedResult.posts) {
+      const meta = p.extra_meta || {};
+      const hasPendingReport =
+        meta.pending_report_review === true ||
+        (meta.pending_report_review !== false && Number(meta.reports_count || 0) > 0);
+      if (hasPendingReport && !waitingMap.has(p.id)) {
+        waitingMap.set(p.id, p);
+      }
+    }
+
+    const waiting = Array.from(waitingMap.values()).sort(
+      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+
+    const getModerationTimestamp = (post: PostWithMeta) => {
+      const modAt = post.extra_meta?.moderated_at;
+      return new Date(typeof modAt === 'string' && modAt ? modAt : post.created_at).getTime();
+    };
+
+    const approved = approvedResult.posts
+      .filter((p) => {
+        if (waitingMap.has(p.id)) return false;
+        const meta = p.extra_meta || {};
+        return (
+          meta.moderation_decision === 'approve' ||
+          Boolean(meta.moderated_at) ||
+          approvedLogPostIds.has(p.id)
+        );
+      })
+      .sort((a, b) => getModerationTimestamp(b) - getModerationTimestamp(a));
+
+    const rejected = [...rejectedResult.posts].sort(
+      (a, b) => getModerationTimestamp(b) - getModerationTimestamp(a)
+    );
+
+    return { waiting, approved, rejected };
+  }
+
+  /**
    * Memantau seluruh postingan biasa (menfess, marketplace, lost & found)
    */
   static async getAllPosts(options: FindPostsOptions = {}): Promise<{ posts: PostWithMeta[]; total: number }> {
@@ -66,7 +134,17 @@ export class AdminService {
 
     const post = await PostRepository.findById(postId);
     if (!post) {
-      throw new Error('Postingan tidak ditemukan');
+      const err = new Error('Postingan tidak ditemukan') as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
+    }
+
+    if (post.status !== 'approved') {
+      const err = new Error(
+        'Hanya kiriman yang sudah di-ACC (approved) yang dapat dihapus. Kiriman berstatus menunggu (flagged) atau ditolak (rejected) tidak dapat dihapus.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 400;
+      throw err;
     }
 
     await PostRepository.delete(postId);

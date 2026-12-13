@@ -96,6 +96,113 @@ describe('Sprint 5 / Admin Moderation Integration Tests (FR-006, FR-007, SDD 4.5
       expect(updated?.status).toBe('approved');
     });
 
+    it('memisahkan antrean moderasi menjadi waiting, approved (ACC), dan rejected serta membatasi hapus hanya untuk ACC', async () => {
+      const waitingApprovePost = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Kiriman menunggu untuk di-ACC admin test',
+        media_url: null,
+        ai_score: 0.78,
+        status: 'flagged',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat', moderation_flags: ['innuendo_seksual'] },
+      });
+
+      const waitingRejectPost = await PostRepository.create({
+        user_id: '00000000-0000-0000-0000-000000000002',
+        kategori: 'menfess',
+        teks_konten: 'Kiriman menunggu untuk di-Reject admin test',
+        media_url: null,
+        ai_score: 0.95,
+        status: 'flagged',
+        is_boosted: false,
+        upvotes_count: 0,
+        extra_meta: { category_pill: 'Curhat', moderation_flags: ['judol'] },
+      });
+
+      // 1. Kedua kiriman awalnya berada di waiting & belum boleh dihapus (400)
+      const initialQueueRes = await app.request('/api/admin/posts/queue', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(initialQueueRes.status).toBe(200);
+      const initialQueue = (await initialQueueRes.json()).data;
+      expect(initialQueue.waiting.some((p: any) => p.id === waitingApprovePost.id)).toBe(true);
+      expect(initialQueue.waiting.some((p: any) => p.id === waitingRejectPost.id)).toBe(true);
+
+      const deleteWaitingRes = await app.request(`/api/admin/posts/${waitingRejectPost.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ alasan: 'Coba hapus saat masih waiting' }),
+      });
+      expect(deleteWaitingRes.status).toBe(400);
+
+      // 2. ACC kiriman pertama -> hilang dari waiting, masuk approved
+      const accRes = await app.request('/api/admin/posts/moderate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          post_id: waitingApprovePost.id,
+          keputusan: 'approve',
+          alasan: 'Aman setelah dicek',
+        }),
+      });
+      expect(accRes.status).toBe(200);
+
+      // 3. Reject kiriman kedua -> hilang dari waiting, masuk rejected
+      const rejectRes = await app.request('/api/admin/posts/moderate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          post_id: waitingRejectPost.id,
+          keputusan: 'reject',
+          alasan: 'Promosi judol ditolak',
+        }),
+      });
+      expect(rejectRes.status).toBe(200);
+
+      const afterQueueRes = await app.request('/api/admin/posts/queue', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(afterQueueRes.status).toBe(200);
+      const afterQueue = (await afterQueueRes.json()).data;
+
+      expect(afterQueue.waiting.some((p: any) => p.id === waitingApprovePost.id)).toBe(false);
+      expect(afterQueue.waiting.some((p: any) => p.id === waitingRejectPost.id)).toBe(false);
+      expect(afterQueue.approved.some((p: any) => p.id === waitingApprovePost.id)).toBe(true);
+      expect(afterQueue.rejected.some((p: any) => p.id === waitingRejectPost.id)).toBe(true);
+
+      // 4. Kiriman rejected TETAP tidak boleh dihapus (400), sedangkan kiriman ACC boleh dihapus (200)
+      const deleteRejectedRes = await app.request(`/api/admin/posts/${waitingRejectPost.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ alasan: 'Coba hapus yang sudah rejected' }),
+      });
+      expect(deleteRejectedRes.status).toBe(400);
+
+      const deleteApprovedRes = await app.request(`/api/admin/posts/${waitingApprovePost.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ alasan: 'Hapus kiriman ACC' }),
+      });
+      expect(deleteApprovedRes.status).toBe(200);
+    });
+
     it('berhasil mengambil riwayat log audit moderasi', async () => {
       const res = await app.request('/api/admin/logs', {
         headers: { Authorization: `Bearer ${adminToken}` },

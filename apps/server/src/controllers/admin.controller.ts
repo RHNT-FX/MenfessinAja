@@ -65,7 +65,10 @@ export class AdminController {
         data: result,
       });
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal menghapus postingan' }, 500);
+      return c.json(
+        { success: false, error: err.message || 'Gagal menghapus postingan' },
+        err?.statusCode || 500
+      );
     }
   }
 
@@ -179,6 +182,25 @@ export class AdminController {
       });
     } catch (err: any) {
       return c.json({ success: false, error: err.message || 'Gagal mengambil antrean moderasi' }, 500);
+    }
+  }
+
+  /**
+   * GET /api/admin/posts/queue
+   * Mengambil daftar antrean moderasi lengkap per kategori (waiting, approved, rejected)
+   */
+  static async getModerationQueue(c: Context) {
+    try {
+      const buckets = await AdminService.getModerationBuckets();
+      return c.json({
+        success: true,
+        data: buckets,
+      });
+    } catch (err: any) {
+      return c.json(
+        { success: false, error: err.message || 'Gagal mengambil antrean moderasi terstruktur' },
+        500
+      );
     }
   }
 
