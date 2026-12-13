@@ -260,46 +260,82 @@ export class PostRepository {
     } = options;
 
     if (isSupabaseConfigured) {
-      let query = supabase
-        .from('posts')
-        .select('*, comments(count), users(email, status)', { count: 'exact' });
+      const buildBaseQuery = (embedUsers: boolean) => {
+        const selectStr = embedUsers
+          ? '*, comments(count), users!user_id(email, status)'
+          : '*, comments(count)';
+        let query = supabase
+          .from('posts')
+          .select(selectStr, { count: 'exact' });
 
-      if (authorId) {
-        query = query.eq('user_id', authorId).neq('status', 'pending_payment');
-      }
-      if (kategori && kategori !== 'all') {
-        query = query.eq('kategori', kategori);
-      }
-      if (statuses && statuses.length > 0) {
-        query = query.in('status', statuses);
-      } else if (status && status !== 'all') {
-        query = query.eq('status', status);
-      } else if (!status) {
-        query = query.eq('status', 'approved');
-      }
+        if (authorId) {
+          query = query.eq('user_id', authorId).neq('status', 'pending_payment');
+        }
+        if (kategori && kategori !== 'all') {
+          query = query.eq('kategori', kategori);
+        }
+        if (statuses && statuses.length > 0) {
+          query = query.in('status', statuses);
+        } else if (status && status !== 'all') {
+          query = query.eq('status', status);
+        } else if (!status) {
+          query = query.eq('status', 'approved');
+        }
 
-      if (authorId) {
-        query = query.order('created_at', { ascending: false });
-      } else {
-        query = query
-          .order('is_boosted', { ascending: false })
-          .order('created_at', { ascending: false });
-      }
+        if (authorId) {
+          query = query.order('created_at', { ascending: false });
+        } else {
+          query = query
+            .order('is_boosted', { ascending: false })
+            .order('created_at', { ascending: false });
+        }
 
-      if (search) {
-        query = query.ilike('teks_konten', `%${search}%`);
-      }
+        if (search) {
+          query = query.ilike('teks_konten', `%${search}%`);
+        }
 
-      const from = (page - 1) * limit;
-      const to = from + limit - 1;
-      const { data, error, count } = await query.range(from, to);
+        const from = (page - 1) * limit;
+        const to = from + limit - 1;
+        return query.range(from, to);
+      };
+
+      let { data, error, count } = await buildBaseQuery(true);
+      const authorMetaMap = new Map<string, { email?: string; status?: string }>();
+
+      if (
+        error &&
+        (String(error.code || '') === 'PGRST201' ||
+          String(error.message || '').toLowerCase().includes('more than one relationship'))
+      ) {
+        const retry = await buildBaseQuery(false);
+        data = retry.data;
+        error = retry.error;
+        count = retry.count;
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const uniqueUserIds = Array.from(
+            new Set(data.map((row: any) => String(row.user_id || '')).filter(Boolean))
+          );
+          if (uniqueUserIds.length > 0) {
+            const { data: usersData } = await supabase
+              .from('users')
+              .select('id, email, status')
+              .in('id', uniqueUserIds);
+            if (Array.isArray(usersData)) {
+              for (const u of usersData) {
+                authorMetaMap.set(String(u.id), { email: u.email, status: u.status });
+              }
+            }
+          }
+        }
+      }
 
       if (error) {
         console.error('[PostRepository] Error fetching posts from Supabase:', error);
         throw new Error(`Gagal memuat postingan: ${error.message}`);
       }
 
-      const rows = data || [];
+      const rows = (data || []) as any[];
       const postIds = rows.map((item: any) => String(item.id));
       const voteMap = new Map<string, 'up' | 'down'>();
 
@@ -330,14 +366,17 @@ export class PostRepository {
         }
       }
 
-      const posts: PostWithMeta[] = rows.map((item: any) => ({
-        ...item,
-        is_boosted: isPostBoostActive(item, nowMs),
-        author_email: item.users?.email,
-        author_status: item.users?.status,
-        comments_count: item.comments?.[0]?.count || 0,
-        user_vote: userId ? voteMap.get(String(item.id)) || null : null,
-      }));
+      const posts: PostWithMeta[] = rows.map((item: any) => {
+        const fallbackAuthor = authorMetaMap.get(String(item.user_id || ''));
+        return {
+          ...item,
+          is_boosted: isPostBoostActive(item, nowMs),
+          author_email: item.users?.email || fallbackAuthor?.email,
+          author_status: item.users?.status || fallbackAuthor?.status,
+          comments_count: item.comments?.[0]?.count || 0,
+          user_vote: userId ? voteMap.get(String(item.id)) || null : null,
+        };
+      });
       return { posts, total: count || posts.length };
     }
 

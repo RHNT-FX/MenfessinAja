@@ -218,13 +218,24 @@ export class OtpRepository {
         if (!params.isCodeCorrect) {
           const nextAttempts = Number(row.attempts) + 1;
           const locked = nextAttempts >= Number(row.max_attempts);
-          const { error: updateErr } = await supabase
+          const updateFields: Record<string, unknown> = { attempts: nextAttempts };
+          if (locked) {
+            updateFields.consumed = true;
+          }
+          const { data: updatedRow, error: updateErr } = await supabase
             .from('otp_challenges')
-            .update({ attempts: nextAttempts, consumed: locked })
-            .eq('jti', params.jti);
+            .update(updateFields)
+            .eq('jti', params.jti)
+            .eq('consumed', false)
+            .eq('attempts', row.attempts)
+            .select('jti')
+            .maybeSingle();
 
           if (updateErr) {
             throw new Error(`Gagal mencatat percobaan OTP: ${updateErr.message}`);
+          }
+          if (!updatedRow) {
+            return { ok: false, reason: 'consumed' };
           }
 
           return {

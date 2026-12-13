@@ -110,7 +110,7 @@ export class ModerationRepository {
     if (isSupabaseConfigured) {
       const { data, error } = await supabase
         .from('moderation_logs')
-        .select('*, users(email), posts(kategori, teks_konten, extra_meta)')
+        .select('*, users!admin_id(email), posts!post_id(kategori, teks_konten, extra_meta)')
         .order('created_at', { ascending: false })
         .limit(limit);
 

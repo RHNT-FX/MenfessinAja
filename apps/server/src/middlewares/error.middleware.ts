@@ -17,13 +17,6 @@ export function errorHandler(err: Error, c: Context) {
 
   const msg = err.message || '';
 
-  if (msg.includes('Kredensial') || msg.includes('kata sandi') || msg.includes('Autentikasi') || msg.includes('Token')) {
-    return c.json({
-      success: false,
-      message: msg
-    }, 401);
-  }
-
   if (msg.includes('diblokir') || msg.includes('banned') || msg.includes('Akses ditolak') || msg.includes('Hak akses')) {
     return c.json({
       success: false,
@@ -31,7 +24,7 @@ export function errorHandler(err: Error, c: Context) {
     }, 403);
   }
 
-  if (msg.includes('sudah terdaftar')) {
+  if (msg.includes('sudah terdaftar') || msg.includes('sudah digunakan')) {
     return c.json({
       success: false,
       message: msg
@@ -45,7 +38,7 @@ export function errorHandler(err: Error, c: Context) {
     }, 404);
   }
 
-  if (msg.includes('Mohon tunggu')) {
+  if (msg.includes('Mohon tunggu') || msg.includes('Terlalu banyak permintaan')) {
     return c.json({
       success: false,
       message: msg
@@ -53,20 +46,35 @@ export function errorHandler(err: Error, c: Context) {
   }
 
   if (
-    msg.includes('tidak valid') ||
-    msg.includes('wajib') ||
-    msg.includes('minimal') ||
-    msg.includes('maksimal') ||
     msg.includes('OTP') ||
+    msg.includes('Token kirim ulang') ||
+    msg.includes('maksimal') ||
+    msg.includes('minimal') ||
+    msg.includes('wajib') ||
+    msg.includes('tidak sesuai') ||
+    msg.includes('tidak valid') ||
     msg.includes('Cloudflare') ||
     msg.includes('kedaluwarsa') ||
-    msg.includes('kadaluarsa') ||
-    msg.includes('tidak sesuai')
+    msg.includes('kadaluarsa')
   ) {
+    // Tetap kembalikan 401 khusus untuk kegagalan otentikasi JWT/Kredensial
+    if (msg.includes('Token otentikasi') || msg.includes('Kredensial')) {
+      return c.json({
+        success: false,
+        message: msg
+      }, 401);
+    }
     return c.json({
       success: false,
       message: msg
     }, 400);
+  }
+
+  if (msg.includes('Kredensial') || msg.includes('kata sandi') || msg.includes('Autentikasi') || msg.includes('Token')) {
+    return c.json({
+      success: false,
+      message: msg
+    }, 401);
   }
 
   return c.json({

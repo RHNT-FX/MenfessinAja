@@ -267,11 +267,29 @@ export class TransactionService {
       throw this.createHttpError('Nominal pembayaran webhook tidak cocok dengan transaksi', 400);
     }
 
-    // 3. Idempotency: transaksi yang sudah settled tidak diaktifkan/diperpanjang ulang
+    // 3. Idempotency: transaksi yang sudah settled tidak diperpanjang ulang,
+    //    kecuali aktivasi boost sempat tertunda/gagal pada percobaan sebelumnya
     if (transaction.status_pembayaran === 'settlement') {
       const existingPost = transaction.post_id
         ? await PostRepository.findById(transaction.post_id)
         : null;
+      const missedActivation = Boolean(
+        existingPost &&
+          (existingPost.status === 'pending_payment' ||
+            (!existingPost.is_boosted && !existingPost.extra_meta?.boosted_at))
+      );
+      if (missedActivation && transaction.post_id) {
+        const activation = await this.activateBoostForPost(transaction.post_id, transaction);
+        return {
+          success: true,
+          orderId,
+          status: 'settlement',
+          isBoosted: true,
+          durationDays: activation.durationDays,
+          boostExpiresAt: activation.boostExpiresAt,
+          message: 'Aktivasi boost berhasil dipulihkan untuk transaksi settlement.'
+        };
+      }
       return {
         success: true,
         orderId,
@@ -284,7 +302,7 @@ export class TransactionService {
     }
 
     // 4. Evaluasi status transaksi Midtrans
-    let newStatus: TransactionStatus = 'pending';
+    let newStatus: TransactionStatus | null = null;
     let shouldBoost = false;
 
     if (
@@ -300,14 +318,39 @@ export class TransactionService {
       newStatus = 'pending';
     }
 
-    // 5. Update status pembayaran di database
-    await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
+    // Abaikan status tak dikenal agar tidak menimpa status transaksi menjadi 'pending'
+    if (!newStatus) {
+      return {
+        success: true,
+        orderId,
+        status: transaction.status_pembayaran,
+        isBoosted: false,
+        message: `Status webhook [${transactionStatus}] diabaikan.`
+      };
+    }
 
-    // 6. Jika lunas (settlement), aktifkan is_boosted = true beserta batas waktu aktif
+    // Jangan turunkan status expire/cancel kembali menjadi pending akibat webhook out-of-order
+    if (
+      newStatus === 'pending' &&
+      (transaction.status_pembayaran === 'expire' || transaction.status_pembayaran === 'cancel')
+    ) {
+      return {
+        success: true,
+        orderId,
+        status: transaction.status_pembayaran,
+        isBoosted: false,
+        message: 'Webhook pending terlambat diabaikan karena transaksi sudah berakhir.'
+      };
+    }
+
+    // 5. Jika lunas, aktifkan boost LEBIH DULU baru tandai settlement agar retry tetap aman jika gagal
     let activation: { durationDays: number; boostExpiresAt: string } | undefined;
     if (shouldBoost && transaction.post_id) {
       activation = await this.activateBoostForPost(transaction.post_id, transaction);
     }
+
+    // 6. Update status pembayaran di database
+    await TransactionRepository.updateStatus(orderId, newStatus, paymentType);
 
     return {
       success: true,
@@ -349,15 +392,15 @@ export class TransactionService {
           remote.transactionStatus === 'settlement' ||
           (remote.transactionStatus === 'capture' && remote.fraudStatus === 'accept')
         ) {
+          if (transaction.post_id) {
+            await this.activateBoostForPost(transaction.post_id, transaction);
+          }
           const updated = await TransactionRepository.updateStatus(
             orderId,
             'settlement',
             remote.paymentType || 'qris'
           );
           if (updated) transaction = updated;
-          if (transaction.post_id) {
-            await this.activateBoostForPost(transaction.post_id, transaction);
-          }
         } else if (['expire', 'cancel', 'deny'].includes(remote.transactionStatus)) {
           const failedStatus: TransactionStatus =
             remote.transactionStatus === 'expire' ? 'expire' : 'cancel';
@@ -415,14 +458,13 @@ export class TransactionService {
       };
     }
 
-    // Update status transaksi menjadi 'settlement'
-    await TransactionRepository.updateStatus(orderId, 'settlement', 'qris_simulated');
-
-    // Aktifkan boost pada postingan terkait beserta masa berlaku
+    // Aktifkan boost lebih dulu, baru simpan status 'settlement'
     let activation: { durationDays: number; boostExpiresAt: string } | undefined;
     if (transaction.post_id) {
       activation = await this.activateBoostForPost(transaction.post_id, transaction);
     }
+
+    await TransactionRepository.updateStatus(orderId, 'settlement', 'qris_simulated');
 
     return {
       success: true,

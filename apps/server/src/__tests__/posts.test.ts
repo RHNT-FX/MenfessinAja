@@ -836,4 +836,99 @@ describe('Sprint 2: Post & Menfess Feed Integration Tests (FR-001, FR-003, NFR-0
       expect(resolvedLf.status).toBe('resolved');
     });
   });
+
+  describe('Security & Moderation Regression Hardening (Batch 4)', () => {
+    it('POST /api/posts/:id/report menyembunyikan user_id penulis dan email pelapor serta menutup komentar pada kiriman flagged', async () => {
+      const targetCreate = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Kiriman menfess bersih untuk uji laporan warga tanpa bocor PII.',
+          category_pill: 'Curhat',
+        }),
+      });
+      expect(targetCreate.status).toBe(201);
+      const targetId = (await targetCreate.json()).data.id;
+
+      const reportRes = await app.request(`/api/posts/${targetId}/report`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          alasan_kategori: 'ujaran_kebencian',
+          detail: 'Laporan uji privasi',
+        }),
+      });
+      expect(reportRes.status).toBe(201);
+      const reportJson = await reportRes.json();
+      expect(reportJson.data.post.user_id).toBeUndefined();
+      expect(reportJson.data.post.author_email).toBeUndefined();
+      expect(reportJson.data.post.extra_meta?.user_reports).toBeUndefined();
+      expect(reportJson.data.post.extra_meta?.reported_by_ids).toBeUndefined();
+      expect(reportJson.data.post.has_reported).toBe(true);
+
+      // Buat kiriman flagged -> komentar GET (tamu/lain) dan POST wajib ditolak
+      const flaggedRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Dasar bajingan bangsat menyebalkan sekali!',
+          category_pill: 'Curhat',
+        }),
+      });
+      expect(flaggedRes.status).toBe(202);
+      const flaggedId = (await flaggedRes.json()).data.id;
+
+      const guestGetComments = await app.request(`/api/posts/${flaggedId}/comments`);
+      expect(guestGetComments.status).toBe(404);
+
+      const postCommentFlagged = await app.request(`/api/posts/${flaggedId}/comments`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({ isi_komentar: 'Komentar di postingan flagged' }),
+      });
+      expect(postCommentFlagged.status).toBe(400);
+    });
+
+    it('Admin dapat menghapus draf pending_payment miliknya sendiri saat batal Superchat', async () => {
+      const adminLogin = await AuthService.login({
+        email: 'admin@menfessinaja.ac.id',
+        password: 'password123',
+        turnstile_token: 'valid-test-token',
+      });
+
+      const draftRes = await app.request('/api/posts/menfess', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminLogin.token}`,
+        },
+        body: JSON.stringify({
+          teks_konten: 'Draf superchat milik admin yang akan dibatalkan.',
+          category_pill: 'Info kampus',
+          is_superchat: true,
+        }),
+      });
+      expect(draftRes.status).toBe(201);
+      const draftPost = (await draftRes.json()).data;
+      expect(draftPost.status).toBe('pending_payment');
+
+      const delDraftRes = await app.request(`/api/posts/${draftPost.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminLogin.token}` },
+      });
+      expect(delDraftRes.status).toBe(200);
+    });
+  });
 });

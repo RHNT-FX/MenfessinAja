@@ -320,9 +320,9 @@ export class PostController {
       }
 
       const cleanWa = String(body.whatsapp || '').replace(/\D/g, '');
-      if (!cleanWa || (!/^08\d{8,11}$/.test(cleanWa) && !/^628\d{8,11}$/.test(cleanWa))) {
+      if (!cleanWa || (!/^08\d{8,12}$/.test(cleanWa) && !/^628\d{8,12}$/.test(cleanWa))) {
         return c.json(
-          { success: false, error: 'Nomor WhatsApp aktif wajib diisi (diawali 08/628, 10-13 digit)' },
+          { success: false, error: 'Nomor WhatsApp aktif wajib diisi (diawali 08/628, 10-14 digit)' },
           400
         );
       }
@@ -456,7 +456,14 @@ export class PostController {
       const postId = c.req.param('id') || '';
       const user = c.get('user');
       const post = await PostRepository.findById(postId);
-      if (!post) {
+      const isPublicStatus = post && ['approved', 'resolved', 'sold'].includes(post.status);
+      const canView = Boolean(
+        post &&
+          (isPublicStatus ||
+            (user?.id && post.user_id === user.id) ||
+            user?.role === 'admin')
+      );
+      if (!post || !canView) {
         return c.json({ success: false, error: 'Postingan tidak ditemukan' }, 404);
       }
 
@@ -581,7 +588,11 @@ export class PostController {
           message: result.autoFlagged
             ? 'Laporan diterima! Kiriman otomatis ditahan sementara untuk ditinjau admin.'
             : 'Laporan berhasil dikirim! Tim moderator akan segera meninjau kiriman ini.',
-          data: result
+          data: {
+            post: serializePublicPost(result.post, String(user.id)),
+            reportsCount: result.reportsCount,
+            autoFlagged: result.autoFlagged,
+          }
         },
         201
       );

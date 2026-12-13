@@ -156,26 +156,27 @@ watch(activeSection, (newSection) => {
   }
 });
 
-// Watcher debounce pencarian server untuk tab Kiriman & Pengguna agar live-typing/Backspace responsif
-let postsSearchDebounce: ReturnType<typeof setTimeout> | null = null;
+// Watcher debounce pencarian server untuk tab Pengguna + clear saat pindah tab
 let usersSearchDebounce: ReturnType<typeof setTimeout> | null = null;
+let usersRequestSeq = 0;
+const pendingJumpPostId = ref<string | null>(null);
 
-watch(
-  () => searchQueries.value.posts,
-  () => {
-    if (activeSection.value !== 'posts') return;
-    if (postsSearchDebounce) clearTimeout(postsSearchDebounce);
-    postsSearchDebounce = setTimeout(() => {
-      loadAllPosts();
-    }, 300);
+function clearUsersSearchDebounce() {
+  if (usersSearchDebounce) {
+    clearTimeout(usersSearchDebounce);
+    usersSearchDebounce = null;
   }
-);
+}
+
+watch(activeSection, () => {
+  clearUsersSearchDebounce();
+});
 
 watch(
   () => searchQueries.value.users,
   () => {
     if (activeSection.value !== 'users') return;
-    if (usersSearchDebounce) clearTimeout(usersSearchDebounce);
+    clearUsersSearchDebounce();
     usersSearchDebounce = setTimeout(() => {
       loadUsers();
     }, 300);
@@ -183,8 +184,7 @@ watch(
 );
 
 onUnmounted(() => {
-  if (postsSearchDebounce) clearTimeout(postsSearchDebounce);
-  if (usersSearchDebounce) clearTimeout(usersSearchDebounce);
+  clearUsersSearchDebounce();
 });
 
 // Watcher untuk filter postingan
@@ -228,10 +228,7 @@ async function loadAllPosts() {
       params.append('status', 'all');
     }
 
-    if (searchQuery.value.trim()) {
-      params.append('search', searchQuery.value.trim());
-    }
-    params.append('limit', '50');
+    params.append('limit', '100');
 
     const res = await apiFetch(`/api/admin/posts?${params.toString()}`);
     if (res.success && res.data) {
@@ -239,8 +236,7 @@ async function loadAllPosts() {
       totalPosts.value = res.data.total || allPosts.value.length;
       if (
         activeCategoryFilter.value === 'semua' &&
-        activeStatusFilter.value === 'semua' &&
-        !searchQuery.value.trim()
+        activeStatusFilter.value === 'semua'
       ) {
         adminBadges.setCounts({ posts: totalPosts.value });
       }
@@ -253,6 +249,9 @@ async function loadAllPosts() {
 }
 
 async function loadUsers() {
+  clearUsersSearchDebounce();
+  const reqSeq = ++usersRequestSeq;
+  const userSearchTerm = searchQueries.value.users.trim();
   isLoadingUsers.value = true;
   try {
     const params = new URLSearchParams();
@@ -262,23 +261,28 @@ async function loadUsers() {
       params.append('status', 'all');
     }
 
-    if (searchQuery.value.trim()) {
-      params.append('search', searchQuery.value.trim());
+    if (userSearchTerm) {
+      params.append('search', userSearchTerm);
     }
-    params.append('limit', '50');
+    params.append('limit', '100');
 
     const res = await apiFetch(`/api/admin/users?${params.toString()}`);
+    if (reqSeq !== usersRequestSeq) return;
     if (res.success && res.data) {
       usersList.value = res.data.users || [];
       totalUsers.value = res.data.total || usersList.value.length;
-      if (activeUserStatusFilter.value === 'semua' && !searchQuery.value.trim()) {
+      if (activeUserStatusFilter.value === 'semua' && !userSearchTerm) {
         adminBadges.setCounts({ users: totalUsers.value });
       }
     }
   } catch (err: any) {
-    showFeedback('danger', err.message || 'Gagal memuat daftar pengguna');
+    if (reqSeq === usersRequestSeq) {
+      showFeedback('danger', err.message || 'Gagal memuat daftar pengguna');
+    }
   } finally {
-    isLoadingUsers.value = false;
+    if (reqSeq === usersRequestSeq) {
+      isLoadingUsers.value = false;
+    }
   }
 }
 
@@ -300,9 +304,11 @@ async function loadFlaggedQueue() {
       adminBadges.setCounts({ flagged: flaggedPosts.value.length });
 
       const activeList = currentQueueBucket.value;
+      const targetId = pendingJumpPostId.value || selectedPost.value?.id;
+      pendingJumpPostId.value = null;
       if (activeList.length > 0) {
-        const preserved = selectedPost.value
-          ? activeList.find((p) => p.id === selectedPost.value?.id)
+        const preserved = targetId
+          ? activeList.find((p) => p.id === targetId)
           : null;
         selectPost(preserved || activeList[0]);
       } else {
@@ -405,9 +411,14 @@ function selectPost(post: AdminPost) {
 }
 
 function openPostInQueue(post: AdminPost) {
+  searchQueries.value.queue = '';
+  pendingJumpPostId.value = post.id;
   if (post.status === 'rejected') {
     activeQueueStatusTab.value = 'rejected';
-  } else if (post.status === 'approved' && !post.extra_meta?.pending_report_review) {
+  } else if (
+    ['approved', 'resolved', 'sold'].includes(post.status) &&
+    !post.extra_meta?.pending_report_review
+  ) {
     activeQueueStatusTab.value = 'approved';
   } else {
     activeQueueStatusTab.value = 'waiting';
@@ -421,12 +432,12 @@ function openPostInQueue(post: AdminPost) {
 // 2. AKSI ADMIN (HAPUS POST, FLAG AKUN, BAN AKUN, UNBAN AKUN)
 // =====================================================================
 
-// Hapus postingan permanen (hanya diizinkan untuk kiriman berstatus approved / ACC)
+// Hapus postingan permanen (hanya diizinkan untuk kiriman publik yang tayang / selesai)
 async function handleDeletePost(post: AdminPost) {
   if (isProcessing.value) return;
 
-  if (post.status !== 'approved') {
-    showFeedback('info', 'Hanya kiriman yang sudah di-ACC yang dapat dihapus.');
+  if (!['approved', 'resolved', 'sold'].includes(post.status)) {
+    showFeedback('info', 'Hanya kiriman yang sudah di-ACC/tayang yang dapat dihapus.');
     return;
   }
 
@@ -961,9 +972,7 @@ function formatTime(isoStr: string) {
         <Search class="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
           v-model="searchQuery"
-          @keyup.enter="
-            activeSection === 'posts' ? loadAllPosts() : activeSection === 'users' ? loadUsers() : null
-          "
+          @keyup.enter="activeSection === 'users' ? loadUsers() : null"
           type="text"
           :placeholder="
             activeSection === 'users'
@@ -972,7 +981,7 @@ function formatTime(isoStr: string) {
               ? 'Cari log audit: ID, admin, cuplikan kiriman, catatan, atau status...'
               : activeSection === 'transactions'
               ? 'Cari Order ID Midtrans, email pembayar, atau judul kiriman...'
-              : 'Cari kata kunci, ID kiriman, atau penulis... (tekan Enter)'
+              : 'Cari kata kunci, judul, ID kiriman, atau penulis...'
           "
           class="w-full pl-10 pr-9 py-2.5 bg-surface border border-border text-xs rounded-sm focus:outline-none focus:border-ink placeholder:text-ink-muted transition-colors"
         />
@@ -981,8 +990,7 @@ function formatTime(isoStr: string) {
           type="button"
           @click="
             searchQuery = '';
-            if (activeSection === 'posts') loadAllPosts();
-            else if (activeSection === 'users') loadUsers();
+            if (activeSection === 'users') loadUsers();
           "
           title="Bersihkan pencarian"
           class="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink p-1 rounded-xs transition-colors cursor-pointer"
@@ -1266,9 +1274,9 @@ function formatTime(isoStr: string) {
                   <span>Tinjau / ACC</span>
                 </button>
 
-                <!-- Action 1: Hapus Kiriman (khusus kiriman yang sudah di-ACC / approved) -->
+                <!-- Action 1: Hapus Kiriman (khusus kiriman publik yang tayang / selesai) -->
                 <button
-                  v-if="post.status === 'approved'"
+                  v-if="['approved', 'resolved', 'sold'].includes(post.status)"
                   @click="handleDeletePost(post)"
                   :disabled="isProcessing"
                   class="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-sm font-semibold text-[11px] flex items-center gap-1.5 transition-colors disabled:opacity-50"
@@ -1703,6 +1711,7 @@ function formatTime(isoStr: string) {
                 <!-- Sanksi Akun (tanpa tombol hapus karena status masih waiting) -->
                 <div class="flex flex-wrap items-center gap-2 pt-1">
                   <button
+                    v-if="selectedPost.author_status !== 'suspended' && selectedPost.author_status !== 'banned'"
                     @click="handleFlagUser(selectedPost.user_id, selectedPost.author_email)"
                     :disabled="isProcessing"
                     class="flex-1 bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
@@ -1712,6 +1721,7 @@ function formatTime(isoStr: string) {
                     <span>Beri Flag Akun</span>
                   </button>
                   <button
+                    v-if="selectedPost.author_status !== 'banned'"
                     @click="handleBanUser(selectedPost.user_id, selectedPost.author_email)"
                     :disabled="isProcessing"
                     class="flex-1 bg-surface border border-badge-lostText text-badge-lostText hover:bg-badge-lostBg text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
@@ -1742,7 +1752,7 @@ function formatTime(isoStr: string) {
 
               <div class="space-y-2 pt-1">
                 <button
-                  v-if="selectedPost.status === 'approved'"
+                  v-if="['approved', 'resolved', 'sold'].includes(selectedPost.status)"
                   @click="handleDeletePost(selectedPost)"
                   :disabled="isProcessing"
                   class="w-full px-3 py-2 bg-red-600 text-white hover:bg-red-700 text-xs font-semibold rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
@@ -1754,6 +1764,7 @@ function formatTime(isoStr: string) {
 
                 <div class="flex flex-wrap items-center gap-2">
                   <button
+                    v-if="selectedPost.author_status !== 'suspended' && selectedPost.author_status !== 'banned'"
                     @click="handleFlagUser(selectedPost.user_id, selectedPost.author_email)"
                     :disabled="isProcessing"
                     class="flex-1 bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"
@@ -1762,6 +1773,7 @@ function formatTime(isoStr: string) {
                     <span>Beri Flag Akun</span>
                   </button>
                   <button
+                    v-if="selectedPost.author_status !== 'banned'"
                     @click="handleBanUser(selectedPost.user_id, selectedPost.author_email)"
                     :disabled="isProcessing"
                     class="flex-1 bg-surface border border-badge-lostText text-badge-lostText hover:bg-badge-lostBg text-xs font-semibold py-1.5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1"

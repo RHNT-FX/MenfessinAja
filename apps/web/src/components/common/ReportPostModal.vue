@@ -82,14 +82,15 @@ watch(
 );
 
 async function submitReport() {
-  if (!props.postId || isSubmitting.value) return;
+  const targetPostId = props.postId;
+  if (!targetPostId || isSubmitting.value) return;
 
   isSubmitting.value = true;
   errorMsg.value = '';
   successMsg.value = '';
 
   try {
-    const res = await apiFetch(`/api/posts/${props.postId}/report`, {
+    const res = await apiFetch(`/api/posts/${targetPostId}/report`, {
       method: 'POST',
       body: JSON.stringify({
         alasan_kategori: selectedReason.value,
@@ -97,19 +98,27 @@ async function submitReport() {
       })
     });
 
+    if (!props.open || props.postId !== targetPostId) {
+      return;
+    }
+
     if (res.success) {
       successMsg.value =
         res.message || 'Laporan berhasil dikirim! Tim moderator akan meninjau kiriman ini.';
-      emit('reported', props.postId);
+      emit('reported', targetPostId);
       clearAutoCloseTimer();
       autoCloseTimer = setTimeout(() => {
-        emit('close');
+        if (props.open && props.postId === targetPostId) {
+          emit('close');
+        }
       }, 1400);
     } else {
       errorMsg.value = res.error || 'Gagal mengirim laporan.';
     }
   } catch (err: any) {
-    errorMsg.value = err.message || 'Gagal mengirim laporan.';
+    if (props.open && props.postId === targetPostId) {
+      errorMsg.value = err.message || 'Gagal mengirim laporan.';
+    }
   } finally {
     isSubmitting.value = false;
   }

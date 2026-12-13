@@ -642,6 +642,7 @@ const userInitials = computed(() => {
                       {{ item.upvotes_count }} Upvote · {{ item.comments_count || 0 }} Komentar
                     </span>
                     <button
+                      v-if="item.status !== 'flagged' && item.status !== 'rejected'"
                       type="button"
                       @click="handleDeleteMyPost(item.id)"
                       :disabled="deletingPostId === item.id"

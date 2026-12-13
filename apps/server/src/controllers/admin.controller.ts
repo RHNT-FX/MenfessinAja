@@ -236,7 +236,10 @@ export class AdminController {
         data: result,
       });
     } catch (err: any) {
-      return c.json({ success: false, error: err.message || 'Gagal memproses moderasi' }, 500);
+      return c.json(
+        { success: false, error: err.message || 'Gagal memproses moderasi' },
+        err?.statusCode || 500
+      );
     }
   }
 

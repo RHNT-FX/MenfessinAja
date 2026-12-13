@@ -142,6 +142,7 @@ const whatsappHref = computed(() => {
 
     <!-- Tombol Chat Langsung via WhatsApp -->
     <a
+      v-if="whatsappHref !== '#'"
       :href="whatsappHref"
       target="_blank"
       rel="noopener noreferrer"
@@ -150,6 +151,12 @@ const whatsappHref = computed(() => {
       <span>Hubungi penjual via WhatsApp</span>
       <ArrowRight class="w-3.5 h-3.5" />
     </a>
+    <div
+      v-else
+      class="w-full bg-surface-muted border border-border text-ink-muted text-xs font-semibold py-3 px-4 rounded-sm flex items-center justify-center mb-3"
+    >
+      Kontak WhatsApp penjual tidak tersedia
+    </div>
 
     <!-- Info Keamanan Transaksi -->
     <div class="p-3 bg-primary-soft text-xs text-ink leading-relaxed rounded-xs mb-3">

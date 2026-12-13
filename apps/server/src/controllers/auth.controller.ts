@@ -71,14 +71,15 @@ export class AuthController {
   static async updateProfile(c: Context) {
     const user = c.get('user');
     const body = await c.req.json();
-    if (!body.email || typeof body.email !== 'string') {
+    const rawEmail = typeof body.email === 'string' ? body.email.trim() : '';
+    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
       return c.json({
         success: false,
-        message: 'Alamat email baru wajib diisi'
+        message: 'Format alamat email baru tidak valid'
       }, 400);
     }
     const { UserRepository } = await import('../repositories/user.repository.js');
-    const updated = await UserRepository.updateEmail(user.id, body.email);
+    const updated = await UserRepository.updateEmail(user.id, rawEmail);
     if (!updated) {
       return c.json({ success: false, message: 'Pengguna tidak ditemukan' }, 404);
     }

@@ -147,6 +147,8 @@ function renderNativeTurnstile(): boolean {
         'error-callback': () => {
           isVerifying.value = false;
           isVerified.value = false;
+          lastEmittedValue = '';
+          emit('update:modelValue', '');
           if (isDevMode) {
             isNativeTurnstileActive.value = false;
           } else {

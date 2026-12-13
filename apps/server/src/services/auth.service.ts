@@ -58,6 +58,17 @@ export class AuthService {
     invalidSessionMsg: string;
     expiredSessionMsg: string;
   }): Promise<void> {
+    const recentCount = await OtpRepository.countRecentRequests(
+      params.normalizedEmail,
+      params.purpose,
+      OTP_RATE_LIMIT_WINDOW_SECONDS
+    );
+    if (recentCount >= OTP_RATE_LIMIT_PER_WINDOW) {
+      throw new Error(
+        'Terlalu banyak permintaan kode OTP untuk email ini. Mohon tunggu 15 menit sebelum mencoba lagi.'
+      );
+    }
+
     if (params.previous_otp_token && !params.turnstile_token) {
       let prevDecoded: RegisterOtpJwtPayload;
       try {
@@ -101,17 +112,6 @@ export class AuthService {
       if (!isHuman) {
         throw new Error('Verifikasi anti-bot Cloudflare gagal atau token kedaluwarsa');
       }
-    }
-
-    const recentCount = await OtpRepository.countRecentRequests(
-      params.normalizedEmail,
-      params.purpose,
-      OTP_RATE_LIMIT_WINDOW_SECONDS
-    );
-    if (recentCount >= OTP_RATE_LIMIT_PER_WINDOW) {
-      throw new Error(
-        'Terlalu banyak permintaan kode OTP untuk email ini. Mohon tunggu 15 menit sebelum mencoba lagi.'
-      );
     }
   }
 

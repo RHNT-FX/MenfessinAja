@@ -288,19 +288,31 @@ async function triggerSnapPay(tokenToUse?: string) {
     if ((window as any).snap && token) {
       (window as any).snap.pay(token, {
         onSuccess: async () => {
+          let settled = false;
+          let expiresAtFromServer: string | undefined;
           if (activeCheckout.value?.orderId) {
-            await apiFetch(`/api/transactions/${activeCheckout.value.orderId}/status`).catch(() => {});
+            const statusRes = await apiFetch(`/api/transactions/${activeCheckout.value.orderId}/status`).catch(() => null);
+            settled = statusRes?.data?.transaction?.status_pembayaran === 'settlement';
+            expiresAtFromServer = statusRes?.data?.boostExpiresAt;
+          }
+          if (!settled) {
+            composeResult.value = {
+              success: false,
+              flagged: false,
+              message: 'Pembayaran diterima, sedang menunggu konfirmasi settlement dari Midtrans...'
+            };
+            return;
           }
           if (activeCheckout.value) activeCheckout.value.status = 'settlement';
           if (pendingCreatedPost.value) {
             const publishedPill = pendingCreatedPost.value.extra_meta?.category_pill || kategori.value;
-            posts.value.unshift(buildActivatedSuperchatPost(pendingCreatedPost.value));
+            posts.value.unshift(buildActivatedSuperchatPost(pendingCreatedPost.value, expiresAtFromServer));
             pendingCreatedPost.value = null;
             ensurePublishedPostVisible(publishedPill);
           } else {
             const idx = posts.value.findIndex((p) => p.id === activeCheckout.value?.postId);
             if (idx !== -1) {
-              posts.value[idx] = buildActivatedSuperchatPost(posts.value[idx]);
+              posts.value[idx] = buildActivatedSuperchatPost(posts.value[idx], expiresAtFromServer);
             }
           }
           stopStatusPolling();
@@ -500,6 +512,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopStatusPolling();
+  clearAutoCloseTimer();
   if (expiryTimer) {
     clearInterval(expiryTimer);
     expiryTimer = null;
@@ -515,6 +528,11 @@ async function loadPosts() {
     });
     if (res.success && res.data?.items) {
       posts.value = res.data.items;
+      const nextReported = new Set<string>();
+      for (const item of res.data.items) {
+        if (item.has_reported) nextReported.add(item.id);
+      }
+      reportedPostIds.value = nextReported;
     }
   } catch (err: any) {
     errorMsg.value = err.message || 'Gagal memuat postingan linimasa';
@@ -858,7 +876,8 @@ async function openComments(post: FeedPost) {
 
 async function submitComment(payload: { isi_komentar: string; parent_id: string | null }) {
   const cleanText = payload.isi_komentar.trim();
-  if (!cleanText || !activeCommentPost.value || isSubmittingComment.value) return;
+  const targetPost = activeCommentPost.value;
+  if (!cleanText || !targetPost || isSubmittingComment.value) return;
 
   if (!authStore.isAuthenticated) {
     router.push('/login');
@@ -868,7 +887,7 @@ async function submitComment(payload: { isi_komentar: string; parent_id: string 
   isSubmittingComment.value = true;
   commentSubmitError.value = '';
   try {
-    const res = await apiFetch(`/api/posts/${activeCommentPost.value.id}/comments`, {
+    const res = await apiFetch(`/api/posts/${targetPost.id}/comments`, {
       method: 'POST',
       body: JSON.stringify({
         isi_komentar: cleanText,
@@ -878,21 +897,25 @@ async function submitComment(payload: { isi_komentar: string; parent_id: string 
 
     if (res.success && res.data) {
       const commentItem = (res.data as any).comment || res.data;
-      postComments.value.push({
-        id: commentItem.id || 'c-' + Date.now(),
-        post_id: activeCommentPost.value.id,
-        user_id: commentItem.user_id,
-        author_key: commentItem.author_key,
-        is_op: commentItem.is_op,
-        is_self: commentItem.is_self ?? true,
-        parent_id: commentItem.parent_id ?? payload.parent_id ?? null,
-        isi_komentar: commentItem.isi_komentar || commentItem.konten || cleanText,
-        created_at: commentItem.created_at || new Date().toISOString()
-      });
-      activeCommentPost.value.comments_count = (activeCommentPost.value.comments_count || 0) + 1;
+      targetPost.comments_count = (targetPost.comments_count || 0) + 1;
+      if (activeCommentPost.value?.id === targetPost.id && isCommentsOpen.value) {
+        postComments.value.push({
+          id: commentItem.id || 'c-' + Date.now(),
+          post_id: targetPost.id,
+          user_id: commentItem.user_id,
+          author_key: commentItem.author_key,
+          is_op: commentItem.is_op,
+          is_self: commentItem.is_self ?? true,
+          parent_id: commentItem.parent_id ?? payload.parent_id ?? null,
+          isi_komentar: commentItem.isi_komentar || commentItem.konten || cleanText,
+          created_at: commentItem.created_at || new Date().toISOString()
+        });
+      }
     }
   } catch (err: any) {
-    commentSubmitError.value = err.message || 'Gagal mengirim komentar';
+    if (activeCommentPost.value?.id === targetPost.id && isCommentsOpen.value) {
+      commentSubmitError.value = err.message || 'Gagal mengirim komentar';
+    }
   } finally {
     isSubmittingComment.value = false;
   }
@@ -1222,7 +1245,7 @@ function handlePostReported(postId: string) {
                 :class="
                   activeCheckout.status === 'settlement'
                     ? 'bg-emerald-100 text-emerald-800'
-                    : activeCheckout.status === 'expire'
+                    : activeCheckout.status === 'expire' || activeCheckout.status === 'cancel'
                     ? 'bg-red-100 text-red-800'
                     : 'bg-amber-100 text-amber-900'
                 "
@@ -1232,6 +1255,8 @@ function handlePostReported(postId: string) {
                     ? '✓ Lunas'
                     : activeCheckout.status === 'expire'
                     ? 'Kedaluwarsa'
+                    : activeCheckout.status === 'cancel'
+                    ? 'Dibatalkan'
                     : 'Menunggu Pembayaran'
                 }}
               </span>
@@ -1262,7 +1287,7 @@ function handlePostReported(postId: string) {
                   :class="
                     activeCheckout.status === 'settlement'
                       ? 'text-emerald-700'
-                      : activeCheckout.status === 'expire'
+                      : activeCheckout.status === 'expire' || activeCheckout.status === 'cancel'
                       ? 'text-red-700'
                       : 'text-amber-800'
                   "
@@ -1272,6 +1297,8 @@ function handlePostReported(postId: string) {
                       ? 'Lunas (Settlement)'
                       : activeCheckout.status === 'expire'
                       ? 'Kedaluwarsa'
+                      : activeCheckout.status === 'cancel'
+                      ? 'Dibatalkan'
                       : 'Menunggu Pembayaran QRIS'
                   }}
                 </span>
@@ -1280,30 +1307,38 @@ function handlePostReported(postId: string) {
           </div>
 
           <div
-            v-if="composeResult && activeCheckout.status === 'pending'"
+            v-if="composeResult && activeCheckout.status !== 'settlement'"
             class="p-3 rounded-sm text-[11px] font-medium bg-amber-50 border border-amber-200 text-amber-900"
           >
             {{ composeResult.message }}
           </div>
 
-          <!-- Action Buttons when activeCheckout is pending -->
-          <div v-if="activeCheckout.status === 'pending'" class="space-y-2.5 pt-1">
-            <button
-              type="button"
-              @click="triggerSnapPay()"
-              :disabled="isOpeningQris"
-              class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-            >
-              <Loader2 v-if="isOpeningQris" class="w-3.5 h-3.5 animate-spin" />
-              <QrCode v-else class="w-3.5 h-3.5" />
-              <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : 'Buka Pop-up QRIS Midtrans' }}</span>
-            </button>
-            <p class="text-[10px] text-ink-muted text-center">
-              Jika pop-up Midtrans sempat tertutup (tombol X), klik tombol di atas untuk membukanya kembali.
-            </p>
+          <!-- Action Buttons when activeCheckout is pending / expired / cancelled -->
+          <div v-if="activeCheckout.status !== 'settlement'" class="space-y-2.5 pt-1">
+            <template v-if="activeCheckout.status === 'pending'">
+              <button
+                type="button"
+                @click="triggerSnapPay()"
+                :disabled="isOpeningQris"
+                class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                <Loader2 v-if="isOpeningQris" class="w-3.5 h-3.5 animate-spin" />
+                <QrCode v-else class="w-3.5 h-3.5" />
+                <span>{{ isOpeningQris ? 'Menghubungkan Midtrans...' : 'Buka Pop-up QRIS Midtrans' }}</span>
+              </button>
+              <p class="text-[10px] text-ink-muted text-center">
+                Jika pop-up Midtrans sempat tertutup (tombol X), klik tombol di atas untuk membukanya kembali.
+              </p>
+            </template>
 
             <div class="pt-2 border-t border-border space-y-1.5">
-              <div class="text-[10px] text-ink-muted text-center">Batal bayar Superchat?</div>
+              <div class="text-[10px] text-ink-muted text-center">
+                {{
+                  activeCheckout.status === 'pending'
+                    ? 'Batal bayar Superchat?'
+                    : 'Ingin menayangkan Menfess ini sebagai kiriman biasa atau menghapus draf?'
+                }}
+              </div>
               <div class="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -1605,7 +1640,7 @@ function handlePostReported(postId: string) {
           <div class="flex items-center gap-3 pt-2">
             <button
               @click="handleSubmitPost"
-              :disabled="!isTextValid || isSubmitting || !turnstileToken"
+              :disabled="!isTextValid || isSubmitting || !turnstileToken || Boolean(composeResult?.success && !composeResult?.flagged)"
               class="bg-primary hover:bg-primary-hover active:scale-[0.99] text-white text-xs font-semibold px-5 py-2.5 rounded-sm transition-all disabled:opacity-50 flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
             >
               <Loader2 v-if="isSubmitting || (!turnstileToken && isTextValid)" class="w-3.5 h-3.5 animate-spin" />

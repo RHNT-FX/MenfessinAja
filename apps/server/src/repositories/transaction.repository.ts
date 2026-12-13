@@ -25,6 +25,13 @@ function inferFeatureType(orderId: string, postKategori?: string): 'superchat' |
   return 'superchat';
 }
 
+function extractBoostDaysFromOrderId(orderId?: string | null): number | null {
+  const match = /-D(\d{1,2})-/i.exec(String(orderId || ''));
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 15 ? parsed : null;
+}
+
 export class TransactionRepository {
   /**
    * Menyimpan transaksi baru (status: 'pending')
@@ -208,7 +215,7 @@ export class TransactionRepository {
     if (isSupabaseConfigured) {
       let query = supabase
         .from('transactions')
-        .select('*, users(email), posts(kategori, teks_konten, extra_meta)', { count: 'exact' })
+        .select('*, users!user_id(email), posts!post_id(kategori, teks_konten, extra_meta)', { count: 'exact' })
         .order('created_at', { ascending: false });
 
       if (statusFilter && statusFilter !== 'all' && statusFilter !== 'semua') {
@@ -241,7 +248,9 @@ export class TransactionRepository {
             post_kategori: postKategori,
             post_snippet: rawText ? rawText.slice(0, 90) : undefined,
             feature_type: inferFeatureType(row.midtrans_order_id, postKategori),
-            boost_duration_days: Number(postMeta.boost_duration_days || 1)
+            boost_duration_days:
+              extractBoostDaysFromOrderId(row.midtrans_order_id) ??
+              Number(postMeta.boost_duration_days || 1)
           };
         });
 
@@ -280,7 +289,8 @@ export class TransactionRepository {
         status_pembayaran: row.status_pembayaran as TransactionStatus,
         payment_type: row.payment_type || 'qris',
         created_at: row.created_at,
-        feature_type: inferFeatureType(row.midtrans_order_id)
+        feature_type: inferFeatureType(row.midtrans_order_id),
+        boost_duration_days: extractBoostDaysFromOrderId(row.midtrans_order_id) ?? 1
       }));
       return {
         items,

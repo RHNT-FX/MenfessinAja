@@ -157,7 +157,11 @@ async function loadReports() {
       params: { kategori: 'lost_found' }
     });
     if (res.success && res.data?.items) {
+      const nextReported = new Set<string>();
       reports.value = res.data.items.map((item: any) => {
+        if (item.has_reported) {
+          nextReported.add(item.id);
+        }
         const isResolved = item.status === 'resolved' || item.extra_meta?.is_resolved;
         const tipeRaw: 'Ditemukan' | 'Hilang' =
           item.extra_meta?.tipe_laporan === 'hilang' ? 'Hilang' : 'Ditemukan';
@@ -183,6 +187,7 @@ async function loadReports() {
           isResolved
         };
       });
+      reportedItemIds.value = nextReported;
     }
   } catch (err: any) {
     errorMsg.value = err.message || 'Gagal memuat laporan';

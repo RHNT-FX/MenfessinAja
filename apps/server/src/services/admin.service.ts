@@ -30,9 +30,9 @@ export class AdminService {
    * Mengambil antrean postingan berstatus flagged ATAU yang memiliki laporan pengguna aktif
    */
   static async getFlaggedQueue(): Promise<Post[]> {
-    const [flaggedResult, approvedResult] = await Promise.all([
+    const [flaggedResult, publicResult] = await Promise.all([
       PostRepository.findAll({ status: 'flagged', limit: 100 }),
-      PostRepository.findAll({ status: 'approved', limit: 100 }),
+      PostRepository.findAll({ statuses: ['approved', 'resolved', 'sold'], limit: 100 }),
     ]);
 
     const queueMap = new Map<string, PostWithMeta>();
@@ -41,7 +41,7 @@ export class AdminService {
       queueMap.set(p.id, p);
     }
 
-    for (const p of approvedResult.posts) {
+    for (const p of publicResult.posts) {
       const meta = p.extra_meta || {};
       const hasPendingReport =
         meta.pending_report_review === true ||
@@ -69,7 +69,7 @@ export class AdminService {
   }> {
     const [flaggedResult, approvedResult, rejectedResult, logs] = await Promise.all([
       PostRepository.findAll({ status: 'flagged', limit: 100 }),
-      PostRepository.findAll({ status: 'approved', limit: 100 }),
+      PostRepository.findAll({ statuses: ['approved', 'resolved', 'sold'], limit: 100 }),
       PostRepository.findAll({ status: 'rejected', limit: 100 }),
       ModerationRepository.getLogs(100),
     ]);
@@ -149,9 +149,9 @@ export class AdminService {
       throw err;
     }
 
-    if (post.status !== 'approved') {
+    if (!['approved', 'resolved', 'sold'].includes(post.status)) {
       const err = new Error(
-        'Hanya kiriman yang sudah di-ACC (approved) yang dapat dihapus. Kiriman berstatus menunggu (flagged) atau ditolak (rejected) tidak dapat dihapus.'
+        'Hanya kiriman yang sudah di-ACC/tayang yang dapat dihapus. Kiriman berstatus menunggu (flagged) atau ditolak (rejected) tidak dapat dihapus.'
       ) as Error & { statusCode?: number };
       err.statusCode = 400;
       throw err;
@@ -274,7 +274,9 @@ export class AdminService {
 
     const post = await PostRepository.findById(postId);
     if (!post) {
-      throw new Error('Postingan tidak ditemukan');
+      const err = new Error('Postingan tidak ditemukan') as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
     }
 
     // Perbarui status postingan (dan bersihkan antrean laporan jika disetujui admin)

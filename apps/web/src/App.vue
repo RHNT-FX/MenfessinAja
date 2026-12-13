@@ -8,6 +8,22 @@
 // =====================================================================
 import AppFooter from '@/components/layout/AppFooter.vue';
 import AppNavbar from '@/components/layout/AppNavbar.vue';
+import { useAuthStore } from '@/stores/auth';
+import { watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+
+const authStore = useAuthStore();
+const route = useRoute();
+const router = useRouter();
+
+watch(
+  () => authStore.isAuthenticated,
+  (isAuth) => {
+    if (!isAuth && (route.meta.requiresAuth || route.meta.requiresAdmin)) {
+      router.replace({ path: '/login', query: { redirect: route.fullPath } });
+    }
+  }
+);
 </script>
 
 <template>

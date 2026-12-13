@@ -205,23 +205,24 @@ export class PostService {
       err.statusCode = 404;
       throw err;
     }
-    if (post.user_id !== userId && role !== 'admin') {
+    const isOwner = post.user_id === userId;
+    if (!isOwner && role !== 'admin') {
       const err = new Error('Anda tidak memiliki izin untuk menghapus postingan ini') as Error & {
         statusCode?: number;
       };
       err.statusCode = 403;
       throw err;
     }
-    if (role !== 'admin' && (post.status === 'flagged' || post.status === 'rejected')) {
+    if (post.status === 'flagged' || post.status === 'rejected') {
       const err = new Error(
-        'Kiriman yang sedang ditinjau atau ditolak oleh moderator tidak dapat dihapus.'
+        'Kiriman yang sedang ditinjau atau ditolak oleh moderator tidak dapat dihapus untuk menjaga jejak audit.'
       ) as Error & { statusCode?: number };
-      err.statusCode = 403;
+      err.statusCode = role === 'admin' ? 400 : 403;
       throw err;
     }
-    if (role === 'admin' && post.status !== 'approved') {
+    if (!isOwner && role === 'admin' && !['approved', 'resolved', 'sold'].includes(post.status)) {
       const err = new Error(
-        'Hanya kiriman yang sudah di-ACC (approved) yang dapat dihapus oleh admin.'
+        'Hanya kiriman publik yang sudah ditayangkan yang dapat dihapus oleh admin.'
       ) as Error & { statusCode?: number };
       err.statusCode = 400;
       throw err;
@@ -493,6 +494,7 @@ export class PostService {
 
     return PostRepository.update(postId, {
       status: 'resolved',
+      is_boosted: false,
       extra_meta: {
         is_resolved: true,
         status_barang: post.kategori === 'marketplace' ? 'Terjual' : 'Selesai'
@@ -526,6 +528,20 @@ export class PostService {
         'Akun Anda sedang dalam Mode Pantau (Flag) oleh Admin sehingga fitur komentar dinonaktifkan sementara hingga status akun dipulihkan.'
       ) as Error & { statusCode?: number };
       err.statusCode = 403;
+      throw err;
+    }
+
+    const post = await PostRepository.findById(postId);
+    if (!post) {
+      const err = new Error('Postingan tidak ditemukan') as Error & { statusCode?: number };
+      err.statusCode = 404;
+      throw err;
+    }
+    if (post.status !== 'approved') {
+      const err = new Error(
+        'Komentar hanya dapat dikirim pada kiriman yang sedang tayang.'
+      ) as Error & { statusCode?: number };
+      err.statusCode = 400;
       throw err;
     }
 
@@ -580,6 +596,9 @@ export class PostService {
     if (!post) {
       throw new Error('Postingan tidak ditemukan');
     }
+    if (!['approved', 'resolved', 'sold'].includes(post.status)) {
+      throw new Error('Hanya kiriman publik yang sedang tayang yang dapat dilaporkan');
+    }
 
     const reasonLabels: Record<ReportReasonCategory, string> = {
       doxxing: 'Doxxing / Data Pribadi',
@@ -624,7 +643,7 @@ export class PostService {
       : [...existingFlags, reportFlag];
 
     // Jika dilaporkan oleh >= 3 pengguna berbeda, otomatis tahan sementara ('flagged')
-    const autoFlagged = nextCount >= 3 && post.status === 'approved';
+    const autoFlagged = nextCount >= 3 && ['approved', 'resolved', 'sold'].includes(post.status);
     const nextStatus: PostStatus = autoFlagged ? 'flagged' : post.status;
 
     const updatedPost = await PostRepository.update(postId, {

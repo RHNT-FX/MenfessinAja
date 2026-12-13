@@ -206,4 +206,19 @@ describe('Sprint 2 & Contextual AI NLP Moderation Tests (FR-003 & SDD 4.3)', () 
     expect(dailyWords.isSafe).toBe(true);
     expect(dailyWords.status).toBe('approved');
   });
+
+  it('menandai (flagged) upaya bypass moderasi menggunakan soft hyphen (\\u00AD)', async () => {
+    const softHyphenProfanity = await AiModerationService.evaluateText(
+      'Dasar b\u00ADajingan b\u00ADangsat lu!'
+    );
+    expect(softHyphenProfanity.isSafe).toBe(false);
+    expect(softHyphenProfanity.status).toBe('flagged');
+    expect(softHyphenProfanity.flags).toContain('profanity');
+
+    const softHyphenUrl = await AiModerationService.evaluateText(
+      'Cek langsung di https://p\u00ADornhub.com dan slot\u00AD88.vip'
+    );
+    expect(softHyphenUrl.isSafe).toBe(false);
+    expect(softHyphenUrl.status).toBe('flagged');
+  });
 });

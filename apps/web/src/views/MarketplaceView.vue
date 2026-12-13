@@ -268,19 +268,27 @@ async function triggerBoostSnapPay(tokenToUse?: string) {
     if ((window as any).snap && token) {
       (window as any).snap.pay(token, {
         onSuccess: async () => {
+          let settled = false;
+          let activeDays = activeBoostCheckout.value?.durationDays || boostDurationDays.value;
+          let expiresAtFromServer: string | undefined;
           if (activeBoostCheckout.value?.orderId) {
-            await apiFetch(`/api/transactions/${activeBoostCheckout.value.orderId}/status`).catch(() => {});
+            const statusRes = await apiFetch(`/api/transactions/${activeBoostCheckout.value.orderId}/status`).catch(() => null);
+            settled = statusRes?.data?.transaction?.status_pembayaran === 'settlement';
+            if (statusRes?.data?.durationDays) activeDays = statusRes.data.durationDays;
+            expiresAtFromServer = statusRes?.data?.boostExpiresAt;
           }
-          const activeDays = activeBoostCheckout.value?.durationDays || boostDurationDays.value;
+          if (!settled) {
+            return;
+          }
           if (activeBoostCheckout.value) activeBoostCheckout.value.status = 'settlement';
           if (pendingCreatedProduct.value) {
-            products.value.unshift(buildActivatedBoostItem(pendingCreatedProduct.value, activeDays));
+            products.value.unshift(buildActivatedBoostItem(pendingCreatedProduct.value, activeDays, expiresAtFromServer));
             selectedProduct.value = products.value[0];
             pendingCreatedProduct.value = null;
           } else {
             const idx = products.value.findIndex((p) => p.id === activeBoostCheckout.value?.postId);
             if (idx !== -1) {
-              products.value[idx] = buildActivatedBoostItem(products.value[idx], activeDays);
+              products.value[idx] = buildActivatedBoostItem(products.value[idx], activeDays, expiresAtFromServer);
               if (selectedProduct.value?.id === products.value[idx].id) {
                 selectedProduct.value = products.value[idx];
               }
@@ -491,8 +499,11 @@ async function loadMarketplace() {
       params: { kategori: 'marketplace' }
     });
     if (res.success && res.data?.items) {
+      const nextReported = new Set<string>();
       products.value = res.data.items.map((item: any) => {
+        if (item.has_reported) nextReported.add(item.id);
         const condKey: 'baru' | 'bekas' = item.extra_meta?.kondisi === 'baru' ? 'baru' : 'bekas';
+        const isSoldStatus = item.status === 'resolved' || item.status === 'sold';
         return {
           id: item.id,
           user_id: item.user_id || '',
@@ -506,14 +517,15 @@ async function loadMarketplace() {
           negotiable: 'Bisa nego wajar',
           location: item.extra_meta?.lokasi || 'Sekitar kampus',
           is_boosted: item.is_boosted,
-          status: item.extra_meta?.status_barang || (item.status === 'resolved' ? 'Terjual' : 'Tersedia'),
+          status: isSoldStatus ? 'Terjual' : (item.extra_meta?.status_barang || 'Tersedia'),
           image: normalizePostImage(item.media_url),
           description: item.teks_konten,
-          sellerWa: item.extra_meta?.whatsapp || '081234567890',
+          sellerWa: item.extra_meta?.whatsapp || '',
           created_at: item.created_at,
           extra_meta: item.extra_meta
         };
       });
+      reportedProductIds.value = nextReported;
       if (products.value.length > 0 && !selectedProduct.value) {
         selectedProduct.value = products.value[0];
       }
@@ -878,14 +890,29 @@ function formatRupiah(num: number) {
             <div class="flex items-center justify-between gap-2 pb-3 border-b border-border/70">
               <div class="flex items-center gap-2 font-bold text-ink">
                 <CheckCircle2 v-if="activeBoostCheckout.status === 'settlement'" class="w-4 h-4 text-emerald-700 shrink-0" />
+                <X v-else-if="activeBoostCheckout.status === 'expire' || activeBoostCheckout.status === 'cancel'" class="w-4 h-4 text-red-700 shrink-0" />
                 <Loader2 v-else class="w-4 h-4 text-amber-600 animate-spin shrink-0" />
                 <span>Status Transaksi</span>
               </div>
               <span
                 class="px-2 py-0.5 rounded-xs text-[10px] font-bold uppercase"
-                :class="activeBoostCheckout.status === 'settlement' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
+                :class="
+                  activeBoostCheckout.status === 'settlement'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : activeBoostCheckout.status === 'expire' || activeBoostCheckout.status === 'cancel'
+                    ? 'bg-red-100 text-red-800'
+                    : 'bg-amber-100 text-amber-900'
+                "
               >
-                {{ activeBoostCheckout.status === 'settlement' ? '✓ Lunas' : 'Menunggu Pembayaran' }}
+                {{
+                  activeBoostCheckout.status === 'settlement'
+                    ? '✓ Lunas'
+                    : activeBoostCheckout.status === 'expire'
+                    ? 'Kedaluwarsa'
+                    : activeBoostCheckout.status === 'cancel'
+                    ? 'Dibatalkan'
+                    : 'Menunggu Pembayaran'
+                }}
               </span>
             </div>
 
@@ -911,32 +938,54 @@ function formatRupiah(num: number) {
                 <span class="text-ink-muted">Status</span>
                 <span
                   class="font-semibold"
-                  :class="activeBoostCheckout.status === 'settlement' ? 'text-emerald-700' : 'text-amber-800'"
+                  :class="
+                    activeBoostCheckout.status === 'settlement'
+                      ? 'text-emerald-700'
+                      : activeBoostCheckout.status === 'expire' || activeBoostCheckout.status === 'cancel'
+                      ? 'text-red-700'
+                      : 'text-amber-800'
+                  "
                 >
-                  {{ activeBoostCheckout.status === 'settlement' ? 'Lunas (Settlement)' : 'Menunggu Pembayaran QRIS' }}
+                  {{
+                    activeBoostCheckout.status === 'settlement'
+                      ? 'Lunas (Settlement)'
+                      : activeBoostCheckout.status === 'expire'
+                      ? 'Kedaluwarsa'
+                      : activeBoostCheckout.status === 'cancel'
+                      ? 'Dibatalkan'
+                      : 'Menunggu Pembayaran QRIS'
+                  }}
                 </span>
               </div>
             </div>
           </div>
 
           <!-- Actions -->
-          <div v-if="activeBoostCheckout.status === 'pending'" class="space-y-2.5 pt-1">
-            <button
-              type="button"
-              @click="triggerBoostSnapPay()"
-              :disabled="isOpeningBoostQris"
-              class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
-            >
-              <Loader2 v-if="isOpeningBoostQris" class="w-3.5 h-3.5 animate-spin" />
-              <QrCode v-else class="w-3.5 h-3.5" />
-              <span>{{ isOpeningBoostQris ? 'Menghubungkan Midtrans...' : 'Buka Pop-up QRIS Midtrans' }}</span>
-            </button>
-            <p class="text-[10px] text-ink-muted text-center">
-              Jika pop-up Midtrans sempat tertutup (tombol X), klik tombol di atas untuk membukanya kembali.
-            </p>
+          <div v-if="activeBoostCheckout.status !== 'settlement'" class="space-y-2.5 pt-1">
+            <template v-if="activeBoostCheckout.status === 'pending'">
+              <button
+                type="button"
+                @click="triggerBoostSnapPay()"
+                :disabled="isOpeningBoostQris"
+                class="w-full py-2.5 bg-primary hover:bg-primary-hover active:scale-[0.99] text-white font-bold text-xs rounded-sm transition-all flex items-center justify-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                <Loader2 v-if="isOpeningBoostQris" class="w-3.5 h-3.5 animate-spin" />
+                <QrCode v-else class="w-3.5 h-3.5" />
+                <span>{{ isOpeningBoostQris ? 'Menghubungkan Midtrans...' : 'Buka Pop-up QRIS Midtrans' }}</span>
+              </button>
+              <p class="text-[10px] text-ink-muted text-center">
+                Jika pop-up Midtrans sempat tertutup (tombol X), klik tombol di atas untuk membukanya kembali.
+              </p>
+            </template>
 
             <div class="pt-2 border-t border-border space-y-1.5">
-              <div class="text-[10px] text-ink-muted text-center">Batal bayar Boost Listing?</div>
+              <div class="text-[10px] text-ink-muted text-center">
+                {{
+                  activeBoostCheckout.status === 'pending'
+                    ? 'Batal bayar Boost Listing?'
+                    : 'Pembayaran QRIS berakhir. Pasang sebagai iklan biasa atau hapus draf?'
+                }}
+              </div>
               <div class="grid grid-cols-2 gap-2">
                 <button
                   type="button"

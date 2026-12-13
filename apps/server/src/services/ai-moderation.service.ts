@@ -75,7 +75,7 @@ Tulis "reason" singkat, jelas, dan sopan dalam Bahasa Indonesia (maksimal 1 kali
 export function normalizeObfuscatedText(raw: string): string {
   let s = raw
     .toLowerCase()
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
     // Perbaiki sensor bintang umum pada kata kasar Indonesia
     .replace(/k[\*\.\-_]+n[\*\.\-_]*t[\*\.\-_]*l/g, 'kontol')
     .replace(/m[\*\.\-_]+m[\*\.\-_]*k/g, 'memek')
@@ -350,7 +350,7 @@ const JUDOL_COMBO_CUES: RegExp[] = [
 function normalizeDomainsForScan(input: string): string {
   return input
     .toLowerCase()
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
     .replace(/\[\.\]|\(\.\)|\{\.\}/g, '.')
     .replace(/\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*/gi, '.')
     .replace(/([a-z0-9])\s*\.\s*([a-z]{2,10}\b)/g, '$1.$2');
